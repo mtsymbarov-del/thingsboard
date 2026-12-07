@@ -176,11 +176,18 @@ class TbCircleDataLayerItem extends TbLatestDataLayerItem<CirclesDataLayerSettin
     }
     const circleData = this.dataLayer.extractCircleCoordinates(data);
     const center = new L.LatLng(circleData.latitude, circleData.longitude);
+    let changed = false;
     if (!this.circle.getLatLng().equals(center)) {
       this.circle.setLatLng(center);
+      changed = true;
     }
     if (this.circle.getRadius() !== circleData.radius) {
       this.circle.setRadius(circleData.radius);
+      changed = true;
+    }
+    if (changed && this.circle.pm.enabled()) {
+      this.circle.pm.disable();
+      this.circle.pm.enable();
     }
   }
 }
