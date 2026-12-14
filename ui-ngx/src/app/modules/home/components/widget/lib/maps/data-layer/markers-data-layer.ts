@@ -7,6 +7,7 @@ import {
   DataLayerColorSettings,
   DataLayerColorType,
   defaultBaseMarkersDataLayerSettings,
+  isMarkersCanvasRenderingSupported,
   isValidLatLng,
   loadImageWithAspect,
   MapDataLayerType,
@@ -55,6 +56,11 @@ import {
 } from '@home/components/widget/lib/maps/data-layer/latest-map-data-layer';
 import { TbImageMap } from '@home/components/widget/lib/maps/image-map';
 import { DataLayerColorProcessor, TbMapDataLayer } from '@home/components/widget/lib/maps/data-layer/map-data-layer';
+import {
+  TbCanvasIconMarker,
+  TbCanvasIconMarkerOptions,
+  TbMarkersCanvasRenderer
+} from '@home/components/widget/lib/maps/data-layer/canvas-icon-marker';
 import {
   isMarkerCullingActive,
   isMarkerCullingMapAlive,
@@ -470,9 +476,11 @@ export const isRotationOnlyIconChange = (applied: MarkerIconInfo, next: MarkerIc
   isEqual(applied.size, next.size) &&
   isEqual(rotationFreeIconOptions(applied.icon.options), rotationFreeIconOptions(next.icon.options));
 
-class TbMarkerDataLayerItem extends TbLatestDataLayerItem<MarkersDataLayerSettings, TbMarkersDataLayer, L.Marker> {
+type TbMarkerLayer = L.Marker | TbCanvasIconMarker;
 
-  private marker: L.Marker;
+class TbMarkerDataLayerItem extends TbLatestDataLayerItem<MarkersDataLayerSettings, TbMarkersDataLayer, TbMarkerLayer> {
+
+  private marker: TbMarkerLayer;
   private mounted: boolean;
   private removed = false;
   private visualsStale: boolean;
@@ -570,20 +578,34 @@ class TbMarkerDataLayerItem extends TbLatestDataLayerItem<MarkersDataLayerSettin
     super.remove();
   }
 
-  protected create(data: FormattedData<TbMapDatasource>, dsData: FormattedData<TbMapDatasource>[]): L.Marker {
+  protected create(data: FormattedData<TbMapDatasource>, dsData: FormattedData<TbMapDatasource>[]): TbMarkerLayer {
     this.iconClassList = [];
     const location = this.dataLayer.dataProcessor.extractLocation(data, dsData);
     this.dragStart = this._dragStart.bind(this);
     this.dragEnd = this._dragEnd.bind(this);
     this.mounted = !this.dataLayer.isCullingSupported();
     this.visualsStale = false;
-    this.marker = L.marker(location, {
-      icon: createPlaceholderMarkerIcon(),
-      tbMarkerData: data,
-      snapIgnore: !this.dataLayer.isSnappable(),
-      bubblingMouseEvents: !this.dataLayer.isEditMode(),
-      pane: this.dataLayer.getMarkersPane()
-    });
+    const canvasRenderer = this.dataLayer.getCanvasRenderer();
+    if (canvasRenderer) {
+      const options: TbCanvasIconMarkerOptions = {
+        icon: createPlaceholderMarkerIcon(),
+        tbMarkerData: data,
+        renderer: canvasRenderer,
+        interactive: true,
+        snapIgnore: !this.dataLayer.isSnappable(),
+        bubblingMouseEvents: !this.dataLayer.isEditMode(),
+        pane: this.dataLayer.getMarkersPane()
+      };
+      this.marker = new TbCanvasIconMarker(location, options);
+    } else {
+      this.marker = L.marker(location, {
+        icon: createPlaceholderMarkerIcon(),
+        tbMarkerData: data,
+        snapIgnore: !this.dataLayer.isSnappable(),
+        bubblingMouseEvents: !this.dataLayer.isEditMode(),
+        pane: this.dataLayer.getMarkersPane()
+      });
+    }
     if (this.mounted) {
       this.updateMarkerIcon(data, dsData);
     } else {
@@ -656,6 +678,9 @@ class TbMarkerDataLayerItem extends TbLatestDataLayerItem<MarkersDataLayerSettin
   }
 
   protected enableDrag(): void {
+    if (!(this.marker instanceof L.Marker)) {
+      return;
+    }
     this.marker.options.draggable = true;
     this.marker.dragging?.enable();
     if (!this.settings.markerClustering?.enable) {
@@ -670,6 +695,9 @@ class TbMarkerDataLayerItem extends TbLatestDataLayerItem<MarkersDataLayerSettin
   }
 
   protected disableDrag(): void {
+    if (!(this.marker instanceof L.Marker)) {
+      return;
+    }
     this.marker.options.draggable = false;
     this.marker.dragging?.disable();
     if (!this.settings.markerClustering?.enable) {
@@ -771,6 +799,7 @@ export class TbMarkersDataLayer extends TbLatestMapDataLayer<MarkersDataLayerSet
   private removedPendingClusterLayers = new Set<L.Layer>();
   private clusterMarkerColorFunction: CompiledTbFunction<ClusterMarkerColorFunction>;
   private readonly markersPane: string;
+  private canvasRenderer: TbMarkersCanvasRenderer;
   private cullingScheduled = false;
   private cullingWasActive = false;
   private pendingMount = new Set<TbMarkerDataLayerItem>();
@@ -786,9 +815,17 @@ export class TbMarkersDataLayer extends TbLatestMapDataLayer<MarkersDataLayerSet
     if (this.markersClusterContainer) {
       L.Util.setOptions(this.markersClusterContainer, {clusterPane: this.markersPane});
     } else {
+      if (this.isCanvasRenderingApplicable()) {
+        this.canvasRenderer = new TbMarkersCanvasRenderer({pane: this.markersPane});
+      }
       map.getMap().on('moveend zoomend resize', this.scheduleCulling, this);
       map.getMap().once('unload', this.onMapUnload, this);
     }
+  }
+
+  private isCanvasRenderingApplicable(): boolean {
+    return !!this.settings.canvasRendering && !this.settings.markerClustering?.enable &&
+      isMarkersCanvasRenderingSupported(this.settings.markerType, this.settings.markerIcon) && !this.isHoverable();
   }
 
   public getMarkersPane(): string {
@@ -888,9 +925,9 @@ export class TbMarkersDataLayer extends TbLatestMapDataLayer<MarkersDataLayerSet
     return new TbMarkerDataLayerItem(data, dsData, this.settings, this);
   }
 
-  protected layerItemsUpdated(updatedItems: TbLatestDataLayerItem<MarkersDataLayerSettings, TbMarkersDataLayer, L.Marker>[]) {
+  protected layerItemsUpdated(updatedItems: TbLatestDataLayerItem<MarkersDataLayerSettings, TbMarkersDataLayer, TbMarkerLayer>[]) {
     if (this.settings.markerClustering?.enable) {
-      this.markersClusterContainer.refreshClusters(updatedItems.map(item => item.getLayer()));
+      this.markersClusterContainer.refreshClusters(updatedItems.map(item => item.getLayer() as L.Marker));
     } else {
       this.updateCulling(updatedItems as TbMarkerDataLayerItem[]);
     }
@@ -936,9 +973,9 @@ export class TbMarkersDataLayer extends TbLatestMapDataLayer<MarkersDataLayerSet
     return bounds;
   }
 
-  protected addItemsToContainer(items: TbLatestDataLayerItem<MarkersDataLayerSettings, TbMarkersDataLayer, L.Marker>[]): void {
+  protected addItemsToContainer(items: TbLatestDataLayerItem<MarkersDataLayerSettings, TbMarkersDataLayer, TbMarkerLayer>[]): void {
     if (this.settings.markerClustering?.enable) {
-      const layers = items.map(item => item.getLayer());
+      const layers = items.map(item => item.getLayer() as L.Marker);
       if (this.settings.markerClustering.chunkedLoad && this.map.getMap().hasLayer(this.markersClusterContainer)) {
         layers.forEach(layer => this.pendingClusterLayers.add(layer));
       }
@@ -977,6 +1014,10 @@ export class TbMarkersDataLayer extends TbLatestMapDataLayer<MarkersDataLayerSet
 
   public isCullingSupported(): boolean {
     return !this.settings.markerClustering?.enable;
+  }
+
+  public getCanvasRenderer(): TbMarkersCanvasRenderer {
+    return this.canvasRenderer;
   }
 
   protected onDataLayerEnabled(): void {
