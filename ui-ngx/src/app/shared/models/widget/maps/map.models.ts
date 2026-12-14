@@ -29,6 +29,7 @@ import { Observable, Observer, of, switchMap } from 'rxjs';
 import { finalize, map, shareReplay } from 'rxjs/operators';
 import { ImagePipe } from '@shared/pipe/image.pipe';
 import { MarkerIconContainer, MarkerShape } from '@shared/models/widget/maps/marker-shape.models';
+import { isSvgIcon } from '@shared/models/icon.models';
 import { ColorRange, DateFormatSettings, simpleDateFormat } from '@shared/models/widget-settings.models';
 import _ from 'lodash';
 
@@ -320,6 +321,9 @@ export interface MarkerClusteringSettings {
   clusterMarkerColorFunction: TbFunction;
 }
 
+export const isMarkersCanvasRenderingSupported = (markerType: MarkerType, markerIcon?: MarkerIconSettings): boolean =>
+  markerType === MarkerType.shape || markerType === MarkerType.image ||
+  (markerType === MarkerType.icon && !!markerIcon?.icon && isSvgIcon(markerIcon.icon));
 
 export interface MarkersDataLayerSettings extends MapDataLayerSettings {
   xKey: DataKey;
@@ -332,6 +336,7 @@ export interface MarkersDataLayerSettings extends MapDataLayerSettings {
   markerOffsetY: number;
   positionFunction?: TbFunction;
   markerClustering: MarkerClusteringSettings;
+  canvasRendering?: boolean;
 }
 
 const defaultMarkerLatitudeFunction = 'var value = prevValue || 15.833293;\n' +
@@ -382,7 +387,7 @@ const defaultMarkersDataSourceSettings = (mapType: MapType, timeSeries = false, 
 export const defaultMarkersDataLayerSettings = (mapType: MapType, functionsOnly = false): MarkersDataLayerSettings => mergeDeep(
   defaultMarkersDataSourceSettings(mapType, false, functionsOnly) as MarkersDataLayerSettings,
   defaultBaseMarkersDataLayerSettings(mapType) as MarkersDataLayerSettings,
-  {markerClustering: {chunkedLoad: true}} as MarkersDataLayerSettings);
+  {markerClustering: {chunkedLoad: true}, canvasRendering: false} as MarkersDataLayerSettings);
 
 export const defaultBaseMarkersDataLayerSettings = (mapType: MapType): Partial<MarkersDataLayerSettings> => mergeDeep({
   markerType: MarkerType.shape,
