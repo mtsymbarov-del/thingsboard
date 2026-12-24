@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0 AND BUSL-1.1
 import {
   DataLayerEditAction,
+  isDataLayerHoverable,
   MapDataLayerSettings,
   TbMapDatasource
 } from '@shared/models/widget/maps/map.models';
@@ -309,7 +310,7 @@ export abstract class TbLatestMapDataLayer<S extends MapDataLayerSettings = MapD
 
       this.editable = this.addEnabled || this.dragEnabled || this.editEnabled || this.removeEnabled;
       this.selectable = this.removeEnabled || this.editEnabled;
-      this.hoverable = this.selectable || this.dragEnabled;
+      this.hoverable = isDataLayerHoverable(this.settings.edit.enabledActions);
     }
     this.snappable = this.settings.edit?.snappable;
     this.enableEditMode();
