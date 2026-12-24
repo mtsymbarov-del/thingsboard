@@ -10,10 +10,8 @@ import {
   defaultBaseMapDataLayerSettings,
   MapDataLayerSettings,
   MapDataLayerType,
-  isMarkersCanvasRenderingSupported,
+  isMarkersCanvasRenderingApplied,
   MapType,
-  MarkerClusteringSettings,
-  MarkerIconSettings,
   MarkersDataLayerSettings,
   MarkerType,
   pathDecoratorSymbols,
@@ -128,15 +126,8 @@ export class MapDataLayerDialogComponent extends DialogComponent<MapDataLayerDia
   }
 
   get canvasRenderingIgnored(): boolean {
-    if (this.dataLayerType !== 'markers' || !this.dataLayerFormGroup.get('canvasRendering')?.value) {
-      return false;
-    }
-    const markerIcon: MarkerIconSettings = this.dataLayerFormGroup.get('markerIcon')?.value;
-    const clustering: MarkerClusteringSettings = this.dataLayerFormGroup.get('markerClustering')?.value;
-    const enabledActions: DataLayerEditAction[] = this.dataLayerFormGroup.get('edit')?.get('enabledActions')?.value || [];
-    return !isMarkersCanvasRenderingSupported(this.dataLayerFormGroup.get('markerType').value, markerIcon) ||
-      !!clustering?.enable || enabledActions.some(action =>
-        action === DataLayerEditAction.move || action === DataLayerEditAction.edit || action === DataLayerEditAction.remove);
+    return this.dataLayerType === 'markers' && !!this.dataLayerFormGroup.get('canvasRendering')?.value &&
+      !isMarkersCanvasRenderingApplied(this.dataLayerFormGroup.getRawValue());
   }
 
   get showEditAttributeScope(): boolean {

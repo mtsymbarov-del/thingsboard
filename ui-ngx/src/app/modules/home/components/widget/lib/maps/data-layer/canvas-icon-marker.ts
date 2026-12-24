@@ -4,6 +4,7 @@
 import L from 'leaflet';
 import { FormattedData } from '@shared/models/widget.models';
 import { TbMapDatasource } from '@shared/models/widget/maps/map.models';
+import { lruGet, lruSet } from '@home/components/widget/lib/maps/data-layer/lru-cache';
 
 export interface TbCanvasIconMarkerOptions extends L.CircleMarkerOptions {
   icon: L.Icon | L.DivIcon;
@@ -23,7 +24,7 @@ interface CanvasMarkerSprite {
   width: number;
   height: number;
   ratio: number;
-  source: HTMLCanvasElement | ImageBitmap | null;
+  source: HTMLCanvasElement | null;
   failed: boolean;
   waiting: Set<TbCanvasIconMarker>;
 }
@@ -31,12 +32,6 @@ interface CanvasMarkerSprite {
 const CANVAS_MARKER_IMAGE_CACHE_SIZE = 256;
 
 const SVG_BASE64_DATA_URI_PREFIX = 'data:image/svg+xml;base64,';
-
-const SVG_UTF8_DATA_URI_PREFIX = 'data:image/svg+xml;charset=utf-8,';
-
-const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
-
-const XLINK_NAMESPACE = 'http://www.w3.org/1999/xlink';
 
 const canvasMarkerImages = new Map<string, CanvasMarkerImage>();
 
@@ -55,12 +50,6 @@ const normalizeSvgRoot = (svg: string): string => {
     return svg;
   }
   let tag = match[0];
-  if (svgAttribute(tag, 'xmlns') === null) {
-    tag = tag.replace(/^<svg\b/i, `<svg xmlns="${SVG_NAMESPACE}"`);
-  }
-  if (svgAttribute(tag, 'xmlns:xlink') === null && svg.includes('xlink:')) {
-    tag = tag.replace(/^<svg\b/i, `<svg xmlns:xlink="${XLINK_NAMESPACE}"`);
-  }
   if (!isAbsoluteSvgLength(svgAttribute(tag, 'width')) || !isAbsoluteSvgLength(svgAttribute(tag, 'height'))) {
     const viewBox = (svgAttribute(tag, 'viewBox') ?? '').trim().split(/[\s,]+/).map(Number);
     if (viewBox.length === 4 && viewBox[2] > 0 && viewBox[3] > 0) {
@@ -74,8 +63,6 @@ const normalizeSvgRoot = (svg: string): string => {
   return svg.substring(0, match.index) + tag + svg.substring(match.index + match[0].length);
 };
 
-const svgMarkupImageSrc = (svg: string): string => SVG_UTF8_DATA_URI_PREFIX + encodeURIComponent(normalizeSvgRoot(svg.trim()));
-
 const urlImageSrc = (url: string): string => {
   if (!url.startsWith(SVG_BASE64_DATA_URI_PREFIX)) {
     return url;
@@ -87,17 +74,8 @@ const urlImageSrc = (url: string): string => {
     return url;
   }
   const normalized = normalizeSvgRoot(svg);
-  if (normalized === svg) {
-    return url;
-  }
-  try {
-    return SVG_BASE64_DATA_URI_PREFIX + btoa(normalized);
-  } catch {
-    return url;
-  }
+  return normalized === svg ? url : SVG_BASE64_DATA_URI_PREFIX + btoa(normalized);
 };
-
-const isSvgMarkup = (html: unknown): html is string => typeof html === 'string' && /^\s*<svg[\s>]/i.test(html);
 
 const settleImage = (entry: CanvasMarkerImage, loaded: boolean) => {
   entry.loaded = loaded;
@@ -118,22 +96,22 @@ const settleImage = (entry: CanvasMarkerImage, loaded: boolean) => {
   });
 };
 
-const canvasMarkerImage = (key: string, src: () => string): CanvasMarkerImage => {
-  const cached = canvasMarkerImages.get(key);
+const canvasMarkerImage = (url: string): CanvasMarkerImage => {
+  const cached = lruGet(canvasMarkerImages, url);
   if (cached) {
-    canvasMarkerImages.delete(key);
-    canvasMarkerImages.set(key, cached);
     return cached;
   }
   const image = new Image();
   const entry: CanvasMarkerImage = {image, loaded: false, failed: false, sprites: new Map(), pending: new Set()};
   image.onload = () => settleImage(entry, true);
-  image.onerror = () => settleImage(entry, false);
-  image.src = src();
-  canvasMarkerImages.set(key, entry);
-  if (canvasMarkerImages.size > CANVAS_MARKER_IMAGE_CACHE_SIZE) {
-    canvasMarkerImages.delete(canvasMarkerImages.keys().next().value);
-  }
+  image.onerror = () => {
+    if (canvasMarkerImages.get(url) === entry) {
+      canvasMarkerImages.delete(url);
+    }
+    settleImage(entry, false);
+  };
+  image.src = urlImageSrc(url);
+  lruSet(canvasMarkerImages, url, entry, CANVAS_MARKER_IMAGE_CACHE_SIZE);
   return entry;
 };
 
@@ -159,14 +137,6 @@ const rasterizeSprite = (sprite: CanvasMarkerSprite) => {
     return;
   }
   sprite.source = canvas;
-  if (typeof createImageBitmap === 'function') {
-    createImageBitmap(canvas).then(
-      (bitmap) => {
-        sprite.source = bitmap;
-      },
-      () => {}
-    );
-  }
 };
 
 const ensureSprite = (sprite: CanvasMarkerSprite): boolean => {
@@ -192,20 +162,11 @@ const canvasMarkerSprite = (icon: L.Icon | L.DivIcon, size: L.Point): CanvasMark
   if (!(size.x > 0) || !(size.y > 0)) {
     return null;
   }
-  let entry: CanvasMarkerImage;
-  if (icon instanceof L.DivIcon) {
-    const html = icon.options.html;
-    if (!isSvgMarkup(html)) {
-      return null;
-    }
-    entry = canvasMarkerImage(html, () => svgMarkupImageSrc(html));
-  } else {
-    const url = (icon.options as L.IconOptions).iconUrl;
-    if (!url) {
-      return null;
-    }
-    entry = canvasMarkerImage(url, () => urlImageSrc(url));
+  const url = (icon.options as L.IconOptions).iconUrl;
+  if (!url) {
+    return null;
   }
+  const entry = canvasMarkerImage(url);
   const ratio = canvasPixelRatio();
   const spriteKey = `${size.x}|${size.y}|${ratio}`;
   let sprite = entry.sprites.get(spriteKey);
@@ -233,6 +194,7 @@ export class TbCanvasIconMarker extends L.CircleMarker {
   declare _point: L.Point;
   declare _pxBounds: L.Bounds;
   declare _renderer: TbMarkersCanvasRenderer;
+  declare _empty: () => boolean;
   declare _order: CanvasDrawOrder;
 
   public drawIndex = 0;
@@ -258,7 +220,7 @@ export class TbCanvasIconMarker extends L.CircleMarker {
     if (!prevSize.equals(this.iconSize)) {
       this.drawnSprite = null;
     }
-    if (this._map && this._renderer) {
+    if (this._map) {
       if (!prevSize.equals(this.iconSize) || !prevAnchor.equals(this.iconAnchor)) {
         this.redraw();
       } else if (prevSprite !== this.sprite) {
@@ -268,17 +230,13 @@ export class TbCanvasIconMarker extends L.CircleMarker {
     return this;
   }
 
-  public getIcon(): L.Icon | L.DivIcon {
-    return this.options.icon;
-  }
-
   public onRemove(map: L.Map): this {
     this.sprite?.waiting.delete(this);
     return super.onRemove(map);
   }
 
   public spriteReady(sprite: CanvasMarkerSprite) {
-    if (sprite === this.sprite && this._map && this._renderer) {
+    if (sprite === this.sprite && this._map) {
       this._renderer._requestRedraw(this);
     }
   }
@@ -288,7 +246,7 @@ export class TbCanvasIconMarker extends L.CircleMarker {
     if (!sprite || !this._pxBounds || this._empty()) {
       return;
     }
-    let source: HTMLCanvasElement | ImageBitmap;
+    let source: HTMLCanvasElement;
     if (ensureSprite(sprite)) {
       this.drawnSprite = sprite;
       source = sprite.source;
@@ -316,17 +274,7 @@ export class TbCanvasIconMarker extends L.CircleMarker {
     this.boundsY = this._point.y;
     const min = this._point.subtract(this.iconAnchor).round();
     this._pxBounds = L.bounds(min, min.add(this.iconSize));
-    this._renderer?.layerBoundsChanged(this, yChanged);
-  }
-
-  _empty(): boolean {
-    return !this._renderer._bounds || !this._renderer._bounds.intersects(this._pxBounds);
-  }
-
-  _updatePath() {
-    if (this._renderer._drawing) {
-      this.drawOn(this._renderer._ctx);
-    }
+    this._renderer.layerBoundsChanged(this, yChanged);
   }
 
   _containsPoint(p: L.Point): boolean {
@@ -370,6 +318,14 @@ const gridRange = (bounds: L.Bounds): number[] => [
   Math.floor(bounds.max.y / GRID_CELL_SIZE)
 ];
 
+const forEachCell = (range: number[], fn: (key: number) => void) => {
+  for (let cx = range[0]; cx <= range[2]; cx++) {
+    for (let cy = range[1]; cy <= range[3]; cy++) {
+      fn(gridKey(cx, cy));
+    }
+  }
+};
+
 const sameRange = (a: number[], b: number[]): boolean =>
   a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3];
 
@@ -388,7 +344,8 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
   declare _bounds: L.Bounds;
   declare _zoom: number;
   declare _update: () => void;
-  declare _drawing: boolean;
+  declare _clear: () => void;
+  declare _onMouseMove: (e: MouseEvent) => void;
   declare _drawFirst: CanvasDrawOrder;
   declare _drawLast: CanvasDrawOrder;
   declare _layers: {[id: number]: TbCanvasIconMarker};
@@ -406,16 +363,10 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
   private orderDirty = false;
   private grid = new Map<number, Set<TbCanvasIconMarker>>();
   private gridValid = false;
-  private geometryVersion = 0;
-  private pointerTestVersion = -1;
-  private pointerTestPoint: L.Point = null;
   private pointerActive = false;
-  private pointerContainer: HTMLElement = null;
-  private lastPointer: PointerEvent = null;
   private lastPointerContainerPoint: L.Point = null;
 
   private readonly onPointer = (e: PointerEvent) => {
-    this.lastPointer = e;
     this.lastPointerContainerPoint = this._map ? this._map.mouseEventToContainerPoint(e) : null;
     this.updatePointerTarget();
   };
@@ -433,11 +384,9 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
   };
 
   private readonly onPointerLeave = (e: PointerEvent) => {
-    this.lastPointer = null;
     this.lastPointerContainerPoint = null;
-    this.pointerTestPoint = null;
     if (this._container && e.pointerType === 'mouse') {
-      this.setPointerActive(false, e);
+      this.setPointerActive(false);
     }
   };
 
@@ -446,28 +395,24 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
     super.onAdd(map);
     this._container.style.pointerEvents = 'none';
     this.pointerActive = false;
-    this.pointerContainer = map.getContainer();
-    this.pointerContainer.addEventListener('pointermove', this.onPointer, {passive: true});
-    this.pointerContainer.addEventListener('pointerdown', this.onPointer, {capture: true, passive: true});
-    this.pointerContainer.addEventListener('pointerleave', this.onPointerLeave, {passive: true});
-    this.pointerContainer.addEventListener('click', this.onClickCapture, {capture: true});
+    const container = map.getContainer();
+    container.addEventListener('pointermove', this.onPointer, {passive: true});
+    container.addEventListener('pointerdown', this.onPointer, {capture: true, passive: true});
+    container.addEventListener('pointerleave', this.onPointerLeave, {passive: true});
+    container.addEventListener('click', this.onClickCapture, {capture: true});
     return this;
   }
 
   public onRemove(map: L.Map): this {
-    if (this.pointerContainer) {
-      this.pointerContainer.removeEventListener('pointermove', this.onPointer);
-      this.pointerContainer.removeEventListener('pointerdown', this.onPointer, {capture: true});
-      this.pointerContainer.removeEventListener('pointerleave', this.onPointerLeave);
-      this.pointerContainer.removeEventListener('click', this.onClickCapture, {capture: true});
-      this.pointerContainer = null;
-    }
-    this.lastPointer = null;
+    const container = map.getContainer();
+    container.removeEventListener('pointermove', this.onPointer);
+    container.removeEventListener('pointerdown', this.onPointer, {capture: true});
+    container.removeEventListener('pointerleave', this.onPointerLeave);
+    container.removeEventListener('click', this.onClickCapture, {capture: true});
     this.lastPointerContainerPoint = null;
-    this.pointerTestPoint = null;
     this.resetDirty();
     this.invalidateGrid();
-    activeCanvasRenderers = Math.max(0, activeCanvasRenderers - 1);
+    activeCanvasRenderers--;
     if (!activeCanvasRenderers) {
       canvasMarkerImages.clear();
     }
@@ -475,13 +420,12 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
   }
 
   public getEvents(): {[name: string]: L.LeafletEventHandlerFn} {
-    const events = (L.Canvas.prototype as any).getEvents.call(this);
+    const events = super.getEvents();
     events.move = this.onMapMove;
     return events;
   }
 
   public layerBoundsChanged(layer: TbCanvasIconMarker, yChanged: boolean) {
-    this.geometryVersion++;
     if (yChanged && !this.orderDirty && layer._order) {
       const order = layer._order;
       const y = layer._point.y;
@@ -507,6 +451,11 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
     return result;
   }
 
+  _initContainer() {
+    (L.Canvas.prototype as any)._initContainer.call(this);
+    L.DomEvent.on(this._container, 'mouseover', this._onMouseMove, this);
+  }
+
   _initPath(layer: TbCanvasIconMarker) {
     (L.Canvas.prototype as any)._initPath.call(this, layer);
     const prev = layer._order.prev;
@@ -524,7 +473,6 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
 
   _removePath(layer: TbCanvasIconMarker) {
     this.removeFromGrid(layer);
-    this.geometryVersion++;
     (L.Canvas.prototype as any)._removePath.call(this, layer);
   }
 
@@ -581,17 +529,15 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
       }
     }
     this.resetDirty();
-    this.retestPointer();
+    this.updatePointerTarget();
   }
 
   _draw() {
     this.ensureOrder();
     const ctx = this._ctx;
-    this._drawing = true;
     for (let order = this._drawFirst; order; order = order.next) {
       order.layer.drawOn(ctx);
     }
-    this._drawing = false;
   }
 
   _onClick(e: MouseEvent) {
@@ -615,7 +561,7 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
         this._hoveredLayer = candidate;
       }
     }
-    this._fireEvent(this._hoveredLayer ? [this._hoveredLayer] : false, e);
+    this._fireEvent(this._hoveredLayer ? [this._hoveredLayer] : false, e, 'mousemove');
     this._mouseHoverThrottled = true;
     setTimeout(() => {
       this._mouseHoverThrottled = false;
@@ -640,11 +586,7 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
   }
 
   private redrawAll() {
-    const ctx = this._ctx;
-    ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, this._container.width, this._container.height);
-    ctx.restore();
+    this._clear();
     this._draw();
   }
 
@@ -663,26 +605,19 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
     ctx.beginPath();
     ctx.rect(rect.min.x, rect.min.y, size.x, size.y);
     ctx.clip();
-    this._drawing = true;
     layers.forEach(layer => layer.drawOn(ctx));
-    this._drawing = false;
     ctx.restore();
   }
 
   private layersIn(rect: L.Bounds): TbCanvasIconMarker[] {
     this.ensureOrder();
     this.ensureGrid();
-    const range = gridRange(rect);
     const found = new Set<TbCanvasIconMarker>();
-    for (let cx = range[0]; cx <= range[2]; cx++) {
-      for (let cy = range[1]; cy <= range[3]; cy++) {
-        this.grid.get(gridKey(cx, cy))?.forEach(layer => {
-          if (layer._pxBounds.intersects(rect)) {
-            found.add(layer);
-          }
-        });
+    forEachCell(gridRange(rect), key => this.grid.get(key)?.forEach(layer => {
+      if (layer._pxBounds.intersects(rect)) {
+        found.add(layer);
       }
-    }
+    }));
     return Array.from(found).sort((a, b) => a.drawIndex - b.drawIndex);
   }
 
@@ -707,7 +642,6 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
       });
       this._drawFirst = orders[0] ?? null;
       this._drawLast = orders[orders.length - 1] ?? null;
-      this.geometryVersion++;
     }
     orders.forEach((order, index) => {
       order.layer.drawIndex = index;
@@ -745,17 +679,14 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
       return;
     }
     const range = gridRange(layer._pxBounds);
-    for (let cx = range[0]; cx <= range[2]; cx++) {
-      for (let cy = range[1]; cy <= range[3]; cy++) {
-        const key = gridKey(cx, cy);
-        let cell = this.grid.get(key);
-        if (!cell) {
-          cell = new Set();
-          this.grid.set(key, cell);
-        }
-        cell.add(layer);
+    forEachCell(range, key => {
+      let cell = this.grid.get(key);
+      if (!cell) {
+        cell = new Set();
+        this.grid.set(key, cell);
       }
-    }
+      cell.add(layer);
+    });
     layer.gridRange = range;
   }
 
@@ -765,74 +696,30 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
     if (!range || !this.gridValid) {
       return;
     }
-    for (let cx = range[0]; cx <= range[2]; cx++) {
-      for (let cy = range[1]; cy <= range[3]; cy++) {
-        const key = gridKey(cx, cy);
-        const cell = this.grid.get(key);
-        if (cell) {
-          cell.delete(layer);
-          if (!cell.size) {
-            this.grid.delete(key);
-          }
+    forEachCell(range, key => {
+      const cell = this.grid.get(key);
+      if (cell) {
+        cell.delete(layer);
+        if (!cell.size) {
+          this.grid.delete(key);
         }
       }
-    }
-  }
-
-  private retestPointer() {
-    if (!this.lastPointer || !this.lastPointerContainerPoint || !this._map) {
-      return;
-    }
-    const point = this._map.containerPointToLayerPoint(this.lastPointerContainerPoint);
-    if (this.pointerTestVersion === this.geometryVersion && this.pointerTestPoint && this.pointerTestPoint.equals(point)) {
-      return;
-    }
-    this.updatePointerTarget();
+    });
   }
 
   private updatePointerTarget() {
     const map = this._map;
-    const e = this.lastPointer;
-    if (!map || !this._container || !e || !this.lastPointerContainerPoint ||
+    if (!map || !this._container || !this.lastPointerContainerPoint ||
       (map.dragging as L.Handler & {moving(): boolean})?.moving() || (map as any)._animatingZoom) {
       return;
     }
-    const point = map.containerPointToLayerPoint(this.lastPointerContainerPoint);
-    const layer = this.hitLayer(point);
-    this.pointerTestPoint = point;
-    this.pointerTestVersion = this.geometryVersion;
-    this.setPointerActive(!!layer, e);
-    if (layer && layer !== this._hoveredLayer) {
-      this._handleMouseOut(e);
-      L.DomUtil.addClass(this._container, 'leaflet-interactive');
-      this._fireEvent([layer], e, 'mouseover');
-      this._hoveredLayer = layer;
-    }
+    this.setPointerActive(!!this.hitLayer(map.containerPointToLayerPoint(this.lastPointerContainerPoint)));
   }
 
-  private setPointerActive(active: boolean, e: PointerEvent) {
+  private setPointerActive(active: boolean) {
     if (active !== this.pointerActive) {
       this.pointerActive = active;
       this._container.style.pointerEvents = active ? '' : 'none';
-      if (!active) {
-        this.leaveHoveredLayer(e);
-      }
-    }
-  }
-
-  private leaveHoveredLayer(e: PointerEvent) {
-    const layer = this._hoveredLayer;
-    if (layer && this._map) {
-      L.DomUtil.removeClass(this._container, 'leaflet-interactive');
-      this._hoveredLayer = null;
-      this._mouseHoverThrottled = false;
-      const containerPoint = this._map.mouseEventToContainerPoint(e);
-      layer.fire('mouseout', {
-        originalEvent: e,
-        containerPoint,
-        layerPoint: this._map.containerPointToLayerPoint(containerPoint),
-        latlng: this._map.containerPointToLatLng(containerPoint)
-      });
     }
   }
 }

@@ -141,6 +141,11 @@ export enum DataLayerEditAction {
 
 export const dataLayerEditActions = Object.keys(DataLayerEditAction) as DataLayerEditAction[];
 
+const hoverableDataLayerEditActions = [DataLayerEditAction.move, DataLayerEditAction.edit, DataLayerEditAction.remove];
+
+export const isDataLayerHoverable = (enabledActions?: DataLayerEditAction[]): boolean =>
+  !!enabledActions?.some(action => hoverableDataLayerEditActions.includes(action));
+
 export const dataLayerEditActionTranslationMap = new Map<DataLayerEditAction, string>(
   [
     [DataLayerEditAction.add, 'widgets.maps.data-layer.action-add'],
@@ -321,9 +326,14 @@ export interface MarkerClusteringSettings {
   clusterMarkerColorFunction: TbFunction;
 }
 
-export const isMarkersCanvasRenderingSupported = (markerType: MarkerType, markerIcon?: MarkerIconSettings): boolean =>
+const isMarkersCanvasRenderingSupported = (markerType: MarkerType, markerIcon?: MarkerIconSettings): boolean =>
   markerType === MarkerType.shape || markerType === MarkerType.image ||
   (markerType === MarkerType.icon && !!markerIcon?.icon && isSvgIcon(markerIcon.icon));
+
+export const isMarkersCanvasRenderingApplied = (settings: Partial<MarkersDataLayerSettings>): boolean =>
+  !!settings.canvasRendering && !settings.markerClustering?.enable &&
+  isMarkersCanvasRenderingSupported(settings.markerType, settings.markerIcon) &&
+  !isDataLayerHoverable(settings.edit?.enabledActions);
 
 export interface MarkersDataLayerSettings extends MapDataLayerSettings {
   xKey: DataKey;
