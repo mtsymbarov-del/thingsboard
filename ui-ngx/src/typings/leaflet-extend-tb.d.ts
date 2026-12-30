@@ -18,8 +18,16 @@ declare module 'leaflet' {
     tbMarkerData?: FormattedData<TbMapDatasource>;
     tbNativeZoom?: boolean;
   }
+  interface TooltipOptions {
+    tbNativeZoom?: boolean;
+  }
   interface Marker {
     _animateZoom(e: ZoomAnimEvent): void;
+  }
+  interface Tooltip {
+    _container: HTMLElement;
+    _setPosition(pos: Point): void;
+    _getAnchor(): Point;
   }
   interface Map {
     _patterns: {[id: number]: L.TB.Pattern};
@@ -35,6 +43,7 @@ declare module 'leaflet' {
     _proxy?: HTMLElement;
     _getMapPanePos(): Point;
     _getNewPixelOrigin(center: LatLng, zoom?: number): Point;
+    _latLngToNewLayerPoint(latlng: LatLng, zoom: number, center: LatLng): Point;
   }
 
   interface PathOptions {

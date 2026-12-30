@@ -13,6 +13,7 @@ import { isSvgIcon, splitIconName } from '@shared/models/icon.models';
 import { catchError, take } from 'rxjs/operators';
 import { of } from 'rxjs';
 import { WEBGL_ERROR_EVENT } from '@shared/models/widget/maps/map.models';
+import { flatLabelsPane } from '@home/components/widget/lib/maps/leaflet/flat-placement';
 import { FlatItem, ZoomMotion } from '@home/components/widget/lib/maps/leaflet/zoom-motion';
 
 L.MarkerCluster = L.MarkerCluster.mergeOptions({ pmIgnore: true });
@@ -1013,7 +1014,7 @@ class PatternImage extends PatternElement<L.TB.PatternImageOptions> implements L
   }
 }
 
-const tooltipProto = L.Tooltip.prototype as any;
+const tooltipDefaults: L.TooltipOptions = L.Tooltip.prototype.options;
 
 const setTransformPosition = (el: HTMLElement, point: L.Point) => {
   (el as any)._leaflet_pos = point;
@@ -1034,12 +1035,35 @@ class LabelTooltip extends L.Tooltip implements L.TB.LabelTooltip {
 
   private labelDirection: string;
   private contentBatcher: LabelContentBatcher;
+  private motion: ZoomMotion;
+  private flatItem: FlatItem;
 
   onAdd(map: L.Map): this {
+    const motion = this.isFlat() ? map._tbZoomMotion : null;
+    if (!motion !== !this.motion) {
+      this._container = null;
+      this.labelDirection = null;
+    }
+    this.motion = motion;
+    if (this.motion) {
+      this.flatItem = new FlatItem(() => this.getLatLng());
+      this.motion.add(this.flatItem);
+    }
     labelsPaneBackdrop(map, this.getPane());
     this.contentBatcher = labelContentBatcher(this.getPane());
     this.contentBatcher.add(this);
     return super.onAdd(map);
+  }
+
+  getPane(name?: string): HTMLElement {
+    return this.motion && !name ? flatLabelsPane(this._map) : super.getPane(name);
+  }
+
+  setOpacity(opacity: number): void {
+    super.setOpacity(opacity);
+    if (this.motion && opacity === tooltipDefaults.opacity) {
+      this.getElement().style.opacity = '';
+    }
   }
 
   setContent(content: L.Content): this {
@@ -1054,6 +1078,7 @@ class LabelTooltip extends L.Tooltip implements L.TB.LabelTooltip {
   onRemove(map: L.Map): this {
     this.contentBatcher?.remove(this);
     this.contentBatcher = null;
+    this.motion?.remove(this.flatItem);
     const fadeAnimated = (map as any)._fadeAnimated;
     (map as any)._fadeAnimated = false;
     try {
@@ -1064,8 +1089,8 @@ class LabelTooltip extends L.Tooltip implements L.TB.LabelTooltip {
   }
 
   _animateZoom(e: L.ZoomAnimEvent) {
-    if (e.zoom === this._map.getZoom()) {
-      tooltipProto._animateZoom.call(this, e);
+    if (!this.motion) {
+      this._setPosition(this._map._latLngToNewLayerPoint(this.getLatLng(), e.zoom, e.center).round());
     }
   }
 
@@ -1074,21 +1099,42 @@ class LabelTooltip extends L.Tooltip implements L.TB.LabelTooltip {
     const direction = this.options.direction;
     const factors = LABEL_DIRECTIONS[direction];
     if (!factors) {
+      if (this.motion) {
+        const map = this._map;
+        this.remove();
+        this.addTo(map);
+        return;
+      }
       if (this.labelDirection) {
         container.classList.remove('leaflet-tooltip-center');
         container.style.translate = '';
         this.labelDirection = null;
       }
-      return tooltipProto._setPosition.call(this, pos);
+      return super._setPosition(pos);
     }
     if (this.labelDirection !== direction) {
       Object.keys(LABEL_DIRECTIONS).forEach(d => container.classList.toggle(`leaflet-tooltip-${d}`, d === direction));
-      const [fx, fy] = factors;
-      container.style.translate = `${-fx * 100}% ${-fy * 100}%`;
-      container.style.translate = `round(${-fx * 100}%, 1px) round(${-fy * 100}%, 1px)`;
+      if (this.motion) {
+        container.classList.add('tb-flat-label');
+      } else {
+        const [fx, fy] = factors;
+        container.style.translate = `${-fx * 100}% ${-fy * 100}%`;
+        container.style.translate = `round(${-fx * 100}%, 1px) round(${-fy * 100}%, 1px)`;
+      }
       this.labelDirection = direction;
     }
-    setTransformPosition(container, pos.add(L.point(this.options.offset as L.PointTuple)).add(tooltipProto._getAnchor.call(this)));
+    const offset = L.point(this.options.offset as L.PointTuple).add(this._getAnchor());
+    if (this.motion) {
+      this.flatItem.element = container;
+      this.motion.place(this.flatItem, pos.x, pos.y, offset.x, offset.y);
+    } else {
+      setTransformPosition(container, pos.add(offset));
+    }
+  }
+
+  private isFlat(): boolean {
+    const {tbNativeZoom, direction, pane, opacity} = this.options;
+    return !tbNativeZoom && !!LABEL_DIRECTIONS[direction] && pane === tooltipDefaults.pane && opacity === tooltipDefaults.opacity;
   }
 }
 
