@@ -8,8 +8,6 @@ const ZOOM_DURATION_MS = 250;
 
 const VIEW_MARGIN_PX = 70;
 
-const FRAME_COST_RESERVE = 0.9;
-
 export class FlatItem {
   element: HTMLElement;
   shadow: HTMLElement;
@@ -35,7 +33,6 @@ interface ZoomRun {
   view: L.Bounds;
   items: Set<FlatItem>;
   startTime: number;
-  lastFrameTime: number;
   clock: Animation;
   progress: number;
 }
@@ -115,7 +112,6 @@ export class ZoomMotion {
       view: L.bounds(viewMin.subtract(margin), viewMin.add(this.map.getSize()).add(margin)),
       items: new Set<FlatItem>(),
       startTime: performance.now(),
-      lastFrameTime: null,
       clock: null,
       progress: 0
     };
@@ -166,13 +162,7 @@ export class ZoomMotion {
     if (this.run !== run) {
       return;
     }
-    const now = performance.now();
-    const elapsed = now - run.startTime;
-    const frameCost = run.lastFrameTime ? now - run.lastFrameTime : 0;
-    if (elapsed + frameCost * FRAME_COST_RESERVE >= ZOOM_DURATION_MS) {
-      return;
-    }
-    run.lastFrameTime = now;
+    const elapsed = performance.now() - run.startTime;
     run.clock ??= this.map._proxy?.getAnimations()[0];
     run.progress = zoomEasing(Math.min(1, Number(run.clock?.currentTime ?? elapsed) / ZOOM_DURATION_MS));
     run.items.forEach(item => this.advance(run, item));
