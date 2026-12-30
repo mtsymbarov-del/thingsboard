@@ -13,7 +13,7 @@ import { isSvgIcon, splitIconName } from '@shared/models/icon.models';
 import { catchError, take } from 'rxjs/operators';
 import { of } from 'rxjs';
 import { WEBGL_ERROR_EVENT } from '@shared/models/widget/maps/map.models';
-import { flatLabelsPane } from '@home/components/widget/lib/maps/leaflet/flat-placement';
+import { flatLabelsPane, flatMarkersPane } from '@home/components/widget/lib/maps/leaflet/flat-placement';
 import { FlatPlacement } from '@home/components/widget/lib/maps/leaflet/zoom-motion';
 
 L.MarkerCluster = L.MarkerCluster.mergeOptions({ pmIgnore: true });
@@ -1173,6 +1173,10 @@ class FlatMarker extends L.Marker implements L.TB.FlatMarker {
   onRemove(map: L.Map): this {
     this.flat?.remove();
     return super.onRemove(map);
+  }
+
+  getPane(name?: string): HTMLElement {
+    return this.flat && !name && this.options.pane === 'markerPane' ? flatMarkersPane(this._map) : super.getPane(name);
   }
 
   _animateZoom(e: L.ZoomAnimEvent) {

@@ -14,6 +14,10 @@ const EASING_SEARCH_STEPS = 18;
 
 const VIEW_MARGIN_PX = 70;
 
+const MAX_SIZE_CHANGE = 0.005;
+
+const FIXED_RASTER_SCALE = 'perspective(1000000px)';
+
 export class FlatItem {
   element: HTMLElement;
   box: HTMLElement;
@@ -29,6 +33,7 @@ export class FlatItem {
   reachX = Infinity;
   reachY = Infinity;
   inView = false;
+  endsInView = false;
 
   constructor(readonly latLng: () => L.LatLng,
               readonly setOrder?: (y: number) => void) {}
@@ -40,10 +45,11 @@ interface ZoomRun {
   newOrigin: L.Point;
   view: L.Bounds;
   items: Set<FlatItem>;
-  startTime: number;
-  mapTransitions: Animation[];
+  scale: number;
+  shift: L.Point;
+  clock: Animation;
+  panes: Map<HTMLElement, Animation>;
   carried: Animation[];
-  elapsed: number;
   progress: number;
 }
 
@@ -75,6 +81,8 @@ const draw = (item: FlatItem, x: number, y: number) => {
     writeFlatPosition(item.shadow, x + item.offsetX, y + item.offsetY);
   }
 };
+
+const mapScale = ({scale}: ZoomRun, progress: number): number => 1 + (scale - 1) * progress;
 
 export class ZoomMotion {
 
@@ -126,9 +134,15 @@ export class ZoomMotion {
       [{transform: `translate(${behind.x}px, ${behind.y}px)`}, {transform: 'translate(0, 0)'}],
       {duration: LEAFLET_ZOOM_DURATION_MS, easing: LEAFLET_ZOOM_EASING, composite: 'add'}
     );
-    animation.pause();
-    animation.currentTime = run.elapsed;
+    const startTime = this.zoomClock(run)?.startTime;
+    if (startTime) {
+      animation.startTime = startTime;
+    }
     run.carried.push(animation);
+  }
+
+  private zoomClock(run: ZoomRun): Animation {
+    return run.clock ??= this.map._proxy?.getAnimations()[0];
   }
 
   private measure() {
@@ -155,16 +169,20 @@ export class ZoomMotion {
     if (!this.map._animatingZoom) {
       return;
     }
+    const oldOrigin = this.map.getPixelOrigin();
+    const newOrigin = this.map._getNewPixelOrigin(e.center, e.zoom);
+    const scale = this.map.getZoomScale(e.zoom, this.map.getZoom());
     const run: ZoomRun = {
       fromZoom: this.map.getZoom(),
-      oldOrigin: this.map.getPixelOrigin(),
-      newOrigin: this.map._getNewPixelOrigin(e.center, e.zoom),
+      oldOrigin,
+      newOrigin,
+      scale,
+      shift: oldOrigin.multiplyBy(scale).subtract(newOrigin),
       view: this.visibleBounds(),
       items: new Set<FlatItem>(),
-      startTime: null,
-      mapTransitions: [],
+      clock: null,
+      panes: new Map(),
       carried: [],
-      elapsed: 0,
       progress: 0
     };
     this.items.forEach(item => {
@@ -174,10 +192,7 @@ export class ZoomMotion {
       this.track(run, item);
     });
     this.run = run;
-    this.runOutsideAngular(() => {
-      queueMicrotask(() => this.holdMap(run));
-      requestAnimationFrame(now => this.step(run, now));
-    });
+    this.runOutsideAngular(() => requestAnimationFrame(() => this.step(run)));
   }
 
   private pointAt(latLng: L.LatLng, zoom: number, origin: L.Point): L.Point {
@@ -192,8 +207,10 @@ export class ZoomMotion {
 
   private track(run: ZoomRun, item: FlatItem) {
     item.inView = isInView(run.view, item, item.fromX, item.fromY);
-    if (item.inView || isInView(run.view, item, item.toX, item.toY)) {
+    item.endsInView = isInView(run.view, item, item.toX, item.toY);
+    if (item.inView || item.endsInView) {
       run.items.add(item);
+      this.carryPane(run, item.element.parentElement);
     } else {
       run.items.delete(item);
     }
@@ -212,32 +229,56 @@ export class ZoomMotion {
     const x = item.fromX + (item.toX - item.fromX) * run.progress;
     const y = item.fromY + (item.toY - item.fromY) * run.progress;
     const inView = isInView(run.view, item, x, y);
-    if (force || inView || item.inView) {
+    if (force || inView || item.inView || item.endsInView) {
       draw(item, x, y);
     }
     item.inView = inView;
   }
 
-  private step(run: ZoomRun, now: number) {
+  private step(run: ZoomRun) {
     if (this.run !== run) {
       return;
     }
-    run.startTime ??= now;
-    run.elapsed = Math.min(LEAFLET_ZOOM_DURATION_MS, now - run.startTime);
-    [...run.mapTransitions, ...run.carried].forEach(animation => animation.currentTime = run.elapsed);
-    run.progress = leafletZoomEasing(run.elapsed / LEAFLET_ZOOM_DURATION_MS);
-    run.items.forEach(item => this.advance(run, item));
-    requestAnimationFrame(next => this.step(run, next));
+    const clock = this.zoomClock(run);
+    this.shareStartTime(run, clock?.startTime);
+    const progress = leafletZoomEasing(Math.min(1, Number(clock?.currentTime ?? 0) / LEAFLET_ZOOM_DURATION_MS));
+    if (Math.abs(mapScale(run, progress) / mapScale(run, run.progress) - 1) > MAX_SIZE_CHANGE) {
+      this.redraw(run, progress);
+    }
+    requestAnimationFrame(() => this.step(run));
   }
 
-  private holdMap(run: ZoomRun) {
-    if (this.run !== run) {
+  private shareStartTime(run: ZoomRun, startTime: CSSNumberish) {
+    if (!startTime) {
       return;
     }
-    run.mapTransitions = this.map.getPane('mapPane').getAnimations({subtree: true})
-      .filter(animation => (animation as CSSTransition).transitionProperty === 'transform'
-        && animation.effect.getTiming().duration === LEAFLET_ZOOM_DURATION_MS);
-    run.mapTransitions.forEach(transition => transition.pause());
+    [...run.panes.values(), ...run.carried].forEach(animation => {
+      if (animation.startTime !== startTime) {
+        animation.startTime = startTime;
+      }
+    });
+  }
+
+  private redraw(run: ZoomRun, progress: number) {
+    run.progress = progress;
+    run.items.forEach(item => this.advance(run, item));
+    const keyframes = this.paneKeyframes(run);
+    run.panes.forEach(animation => (animation.effect as KeyframeEffect).setKeyframes(keyframes));
+  }
+
+  private carryPane(run: ZoomRun, pane: HTMLElement) {
+    if (!run.panes.has(pane)) {
+      run.panes.set(pane, pane.animate(this.paneKeyframes(run),
+        {duration: LEAFLET_ZOOM_DURATION_MS, easing: LEAFLET_ZOOM_EASING, fill: 'both'}));
+    }
+  }
+
+  private paneKeyframes(run: ZoomRun): Keyframe[] {
+    return [0, 1].map(progress => {
+      const scale = mapScale(run, progress) / mapScale(run, run.progress);
+      const {x, y} = run.shift.multiplyBy(progress - run.progress * scale);
+      return {transform: `${FIXED_RASTER_SCALE} translate(${x}px, ${y}px) scale(${scale})`};
+    });
   }
 
   private finish() {
@@ -252,7 +293,7 @@ export class ZoomMotion {
   }
 
   private stop() {
-    this.run?.mapTransitions.forEach(transition => transition.finish());
+    this.run?.panes.forEach(animation => animation.cancel());
     this.run?.carried.forEach(animation => animation.cancel());
     this.run = null;
   }

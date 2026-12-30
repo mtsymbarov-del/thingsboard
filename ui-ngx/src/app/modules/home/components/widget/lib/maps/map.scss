@@ -225,6 +225,9 @@ div.tb-widget .tb-widget-content.tb-no-interaction {
     .tb-markers-pane img.leaflet-marker-icon {
       overflow: visible;
     }
+    .tb-flat-markers-pane {
+      z-index: 600;
+    }
     .tb-flat-labels-pane {
       z-index: 649;
       opacity: 0.9;
