@@ -1049,7 +1049,7 @@ class LabelTooltip extends L.Tooltip implements L.TB.LabelTooltip {
       this.flatItem = new FlatItem(() => this.getLatLng());
       this.motion.add(this.flatItem);
     }
-    labelsPaneBackdrop(map, this.getPane());
+    paneBackdrop(map, this.getPane());
     this.contentBatcher = labelContentBatcher(this.getPane());
     this.contentBatcher.add(this);
     return super.onAdd(map);
@@ -1148,6 +1148,7 @@ class FlatMarker extends L.Marker implements L.TB.FlatMarker {
     if (this.motion) {
       this.flatItem = new FlatItem(() => this.getLatLng(), y => this.setOrder(y));
       this.motion.add(this.flatItem);
+      paneBackdrop(map, this.getPane());
     }
     return super.onAdd(map);
   }
@@ -1243,13 +1244,13 @@ const labelContentBatcher = (pane: HTMLElement): LabelContentBatcher => {
   return target._tbLabelContentBatcher;
 }
 
-class LabelsPaneBackdrop {
+class PaneBackdrop {
 
   private readonly element: HTMLElement;
   private covered: L.Point = null;
 
   constructor(private map: L.Map, pane: HTMLElement) {
-    this.element = L.DomUtil.create('div', 'tb-labels-pane-backdrop');
+    this.element = L.DomUtil.create('div', 'tb-pane-backdrop');
     pane.insertBefore(this.element, pane.firstChild);
     map.on('load moveend zoomend viewreset resize', this.update, this);
     map.on('move', this.onMove, this);
@@ -1289,9 +1290,9 @@ class LabelsPaneBackdrop {
   }
 }
 
-const labelsPaneBackdrop = (map: L.Map, pane: HTMLElement): void => {
-  if (pane && !(pane as any)._tbLabelsPaneBackdrop) {
-    (pane as any)._tbLabelsPaneBackdrop = new LabelsPaneBackdrop(map, pane);
+const paneBackdrop = (map: L.Map, pane: HTMLElement): void => {
+  if (pane && !(pane as any)._tbPaneBackdrop) {
+    (pane as any)._tbPaneBackdrop = new PaneBackdrop(map, pane);
   }
 }
 
