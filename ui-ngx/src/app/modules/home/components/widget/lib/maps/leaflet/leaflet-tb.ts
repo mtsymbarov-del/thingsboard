@@ -1668,8 +1668,7 @@ class MapLibreGLLayer extends L.Layer implements TB.MapLibreGL.MapLibreGLLayer {
     .add((this._map as any)._getMapPanePos()
     .add(padding)).round();
 
-    const offset = this._map.project(this._map.getBounds().getNorthWest(), e.zoom)
-                         .subtract(topLeft);
+    const offset = this._map.getPixelBounds().min.multiplyBy(scale).subtract(topLeft);
 
     L.DomUtil.setTransform(
       this._actualCanvas,
