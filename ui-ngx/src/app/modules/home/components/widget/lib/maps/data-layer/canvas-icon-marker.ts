@@ -446,37 +446,37 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
   }
 
   _initContainer() {
-    (L.Canvas.prototype as any)._initContainer.call(this);
+    super._initContainer();
     L.DomEvent.on(this._container, 'mouseover', this._onMouseMove, this);
   }
 
   _initPath(layer: TbCanvasIconMarker) {
-    (L.Canvas.prototype as any)._initPath.call(this, layer);
+    super._initPath(layer);
     const prev = layer._order.prev;
     layer.drawIndex = prev ? prev.layer.drawIndex + 1 : 0;
   }
 
   _removePath(layer: TbCanvasIconMarker) {
     this.removeFromGrid(layer);
-    (L.Canvas.prototype as any)._removePath.call(this, layer);
+    super._removePath(layer);
   }
 
   _update() {
     if (!this._map._animatingZoom || !this._bounds) {
       this.drawInCurrentView();
     }
-    (L.Canvas.prototype as any)._update.call(this);
+    super._update();
   }
 
   _onZoomEnd() {
     this.drawInCurrentView();
     this.invalidateGrid();
-    (L.Canvas.prototype as any)._onZoomEnd.call(this);
+    super._onZoomEnd();
   }
 
   _reset() {
     this.invalidateGrid();
-    (L.Canvas.prototype as any)._reset.call(this);
+    super._reset();
   }
 
   _updatePaths() {
@@ -500,7 +500,7 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
   }
 
   _requestRedraw(layer: TbCanvasIconMarker) {
-    this.ngZone.runOutsideAngular(() => (L.Canvas.prototype as any)._requestRedraw.call(this, layer));
+    this.ngZone.runOutsideAngular(() => super._requestRedraw(layer));
   }
 
   _redraw() {
@@ -570,7 +570,7 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
 
   private onMapMove() {
     const map = this._map;
-    if (!map || !this._bounds || (map as any)._animatingZoom || map.getZoom() !== this._zoom) {
+    if (!map || !this._bounds || map._animatingZoom || map.getZoom() !== this._zoom) {
       return;
     }
     const min = map.containerPointToLayerPoint([0, 0]);
@@ -707,7 +707,7 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
   private updatePointerTarget() {
     const map = this._map;
     if (!map || !this._container || !this.lastPointerContainerPoint ||
-      (map.dragging as L.Handler & {moving(): boolean})?.moving() || (map as any)._animatingZoom) {
+      (map.dragging as L.Handler & {moving(): boolean})?.moving() || map._animatingZoom) {
       return;
     }
     this.setPointerActive(!!this.hitLayer(map.containerPointToLayerPoint(this.lastPointerContainerPoint)));

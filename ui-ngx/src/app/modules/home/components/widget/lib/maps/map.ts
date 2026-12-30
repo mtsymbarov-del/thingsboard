@@ -35,7 +35,7 @@ import L from 'leaflet';
 import { EMPTY, forkJoin, Observable, of } from 'rxjs';
 import { map, switchMap, tap } from 'rxjs/operators';
 import '@home/components/widget/lib/maps/leaflet/leaflet-tb';
-import { ZoomMotion } from '@home/components/widget/lib/maps/leaflet/zoom-motion';
+import { ignorePendingZoomEnd, ZoomMotion } from '@home/components/widget/lib/maps/leaflet/zoom-motion';
 import {
   TbLatestDataLayerItem,
   TbLatestMapDataLayer,
@@ -1494,7 +1494,7 @@ export abstract class TbMap<S extends BaseMapSettings> {
     }
     if (this.map) {
       this.map.remove();
-      this.map._animatingZoom = false;
+      ignorePendingZoomEnd(this.map);
     }
     this.tooltipInstances.forEach((data) => {
       data.instances.forEach(instance => {

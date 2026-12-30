@@ -4,9 +4,13 @@
 import L from 'leaflet';
 import { writeFlatPosition } from '@home/components/widget/lib/maps/leaflet/flat-placement';
 
-const ZOOM_DURATION_MS = 250;
+const LEAFLET_ZOOM_DURATION_MS = 250;
 
-const ZOOM_EASING = 'cubic-bezier(0, 0, 0.25, 1)';
+const LEAFLET_EASING_CONTROL_POINT = {x: 0.25, y: 1};
+
+const LEAFLET_ZOOM_EASING = `cubic-bezier(0, 0, ${LEAFLET_EASING_CONTROL_POINT.x}, ${LEAFLET_EASING_CONTROL_POINT.y})`;
+
+const EASING_SEARCH_STEPS = 18;
 
 const VIEW_MARGIN_PX = 70;
 
@@ -45,19 +49,21 @@ interface ZoomRun {
   carried: Animation[];
 }
 
-const zoomEasing = (time: number): number => {
+const bezierFromOrigin = (controlPoint: number, t: number): number => 3 * (1 - t) * t * t * controlPoint + t * t * t;
+
+const leafletZoomEasing = (time: number): number => {
   let low = 0;
   let high = 1;
   let t = time;
-  for (let i = 0; i < 18; i++) {
+  for (let i = 0; i < EASING_SEARCH_STEPS; i++) {
     t = (low + high) / 2;
-    if (0.75 * (1 - t) * t * t + t * t * t < time) {
+    if (bezierFromOrigin(LEAFLET_EASING_CONTROL_POINT.x, t) < time) {
       low = t;
     } else {
       high = t;
     }
   }
-  return 3 * (1 - t) * t * t + t * t * t;
+  return bezierFromOrigin(LEAFLET_EASING_CONTROL_POINT.y, t);
 };
 
 const isInView = ({min, max}: L.Bounds, {reachX, reachY}: FlatItem, x: number, y: number): boolean =>
@@ -116,11 +122,11 @@ export class ZoomMotion {
     if (!run || !element?._leaflet_pos) {
       return;
     }
-    const start = map.project(marker.getLatLng(), run.fromZoom).round().subtract(run.oldOrigin);
-    const behind = start.subtract(map.project(marker.getLatLng()).round().subtract(run.newOrigin));
+    const target = this.pointAt(marker.getLatLng(), map.getZoom(), run.newOrigin);
+    const behind = this.pointAt(marker.getLatLng(), run.fromZoom, run.oldOrigin).subtract(target);
     const animation = element.animate(
       [{transform: `translate(${behind.x}px, ${behind.y}px)`}, {transform: 'translate(0, 0)'}],
-      {duration: ZOOM_DURATION_MS, easing: ZOOM_EASING, composite: 'add'}
+      {duration: LEAFLET_ZOOM_DURATION_MS, easing: LEAFLET_ZOOM_EASING, composite: 'add'}
     );
     const startTime = this.zoomClock(run)?.startTime;
     if (startTime) {
@@ -179,10 +185,14 @@ export class ZoomMotion {
     this.runOutsideAngular(() => requestAnimationFrame(() => this.step(run)));
   }
 
+  private pointAt(latLng: L.LatLng, zoom: number, origin: L.Point): L.Point {
+    return this.map.project(latLng, zoom).round().subtract(origin);
+  }
+
   private aim(item: FlatItem, zoom: number, origin: L.Point) {
-    const point = this.map.project(item.latLng(), zoom);
-    item.toX = Math.round(point.x) - origin.x;
-    item.toY = Math.round(point.y) - origin.y;
+    const target = this.pointAt(item.latLng(), zoom, origin);
+    item.toX = target.x;
+    item.toY = target.y;
   }
 
   private track(run: ZoomRun, item: FlatItem) {
@@ -195,9 +205,9 @@ export class ZoomMotion {
   }
 
   private join(run: ZoomRun, item: FlatItem) {
-    const from = this.map.project(item.latLng(), run.fromZoom);
-    item.fromX = Math.round(from.x) - run.oldOrigin.x;
-    item.fromY = Math.round(from.y) - run.oldOrigin.y;
+    const start = this.pointAt(item.latLng(), run.fromZoom, run.oldOrigin);
+    item.fromX = start.x;
+    item.fromY = start.y;
     this.track(run, item);
     this.advance(run, item, true);
     item.setOrder?.(item.fromY);
@@ -220,11 +230,12 @@ export class ZoomMotion {
     const now = performance.now();
     const elapsed = now - run.startTime;
     const frameCost = run.lastFrameTime ? now - run.lastFrameTime : 0;
-    if (elapsed + frameCost * FRAME_COST_RESERVE >= ZOOM_DURATION_MS) {
+    if (elapsed + frameCost * FRAME_COST_RESERVE >= LEAFLET_ZOOM_DURATION_MS) {
       return;
     }
     run.lastFrameTime = now;
-    run.progress = zoomEasing(Math.min(1, Number(this.zoomClock(run)?.currentTime ?? elapsed) / ZOOM_DURATION_MS));
+    const played = Number(this.zoomClock(run)?.currentTime ?? elapsed);
+    run.progress = leafletZoomEasing(Math.min(1, played / LEAFLET_ZOOM_DURATION_MS));
     run.items.forEach(item => this.advance(run, item));
     requestAnimationFrame(() => this.step(run));
   }
@@ -245,3 +256,28 @@ export class ZoomMotion {
     this.run = null;
   }
 }
+
+export class FlatPlacement {
+
+  private readonly item: FlatItem;
+
+  constructor(private motion: ZoomMotion,
+              latLng: () => L.LatLng,
+              setOrder?: (y: number) => void) {
+    this.item = new FlatItem(latLng, setOrder);
+    motion.add(this.item);
+  }
+
+  public place(elements: Pick<FlatItem, 'element' | 'box' | 'shadow'>, pos: L.Point, offset?: L.Point) {
+    Object.assign(this.item, elements);
+    this.motion.place(this.item, pos.x, pos.y, offset?.x, offset?.y);
+  }
+
+  public remove() {
+    this.motion.remove(this.item);
+  }
+}
+
+export const ignorePendingZoomEnd = (map: L.Map) => {
+  map._animatingZoom = false;
+};
