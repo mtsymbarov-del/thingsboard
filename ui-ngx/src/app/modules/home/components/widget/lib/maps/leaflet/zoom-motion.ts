@@ -23,10 +23,12 @@ export class FlatItem {
   offsetY = 0;
   inView = false;
 
-  constructor(readonly latLng: () => L.LatLng) {}
+  constructor(readonly latLng: () => L.LatLng,
+              readonly setOrder?: (y: number) => void) {}
 }
 
 interface ZoomRun {
+  fromZoom: number;
   scale: number;
   oldOrigin: L.Point;
   newOrigin: L.Point;
@@ -95,6 +97,7 @@ export class ZoomMotion {
       this.join(this.run, item);
     } else {
       draw(item, x, y);
+      item.setOrder?.(y);
     }
   }
 
@@ -105,6 +108,7 @@ export class ZoomMotion {
     const viewMin = this.map._getMapPanePos().multiplyBy(-1);
     const margin = L.point(VIEW_MARGIN_PX, VIEW_MARGIN_PX);
     const run: ZoomRun = {
+      fromZoom: this.map.getZoom(),
       scale: this.map.getZoomScale(e.zoom, this.map.getZoom()),
       oldOrigin: this.map.getPixelOrigin(),
       newOrigin: this.map._getNewPixelOrigin(e.center, e.zoom),
@@ -145,6 +149,7 @@ export class ZoomMotion {
     item.fromY = (item.toY + run.newOrigin.y) / run.scale - run.oldOrigin.y;
     this.track(run, item);
     this.advance(run, item, true);
+    item.setOrder?.(Math.round(this.map.project(item.latLng(), run.fromZoom).y) - run.oldOrigin.y);
   }
 
   private advance(run: ZoomRun, item: FlatItem, force = false) {
@@ -181,6 +186,7 @@ export class ZoomMotion {
       if (item.x !== item.toX || item.y !== item.toY) {
         draw(item, item.toX, item.toY);
       }
+      item.setOrder?.(item.toY);
     });
   }
 

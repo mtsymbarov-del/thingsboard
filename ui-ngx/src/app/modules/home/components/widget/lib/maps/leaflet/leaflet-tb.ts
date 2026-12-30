@@ -1100,7 +1100,7 @@ class FlatMarker extends L.Marker implements L.TB.FlatMarker {
   onAdd(map: L.Map): this {
     this.motion = this.options.tbNativeZoom ? null : map._tbZoomMotion;
     if (this.motion) {
-      this.flatItem = new FlatItem(() => this.getLatLng());
+      this.flatItem = new FlatItem(() => this.getLatLng(), y => this.setOrder(y));
       this.motion.add(this.flatItem);
     }
     return super.onAdd(map);
@@ -1118,8 +1118,8 @@ class FlatMarker extends L.Marker implements L.TB.FlatMarker {
   }
 
   _setPos(pos: L.Point) {
-    const icon: HTMLElement = (this as any)._icon;
-    const shadow: HTMLElement = (this as any)._shadow;
+    const icon = this._icon;
+    const shadow = this._shadow;
     if (this.motion) {
       this.flatItem.element = icon;
       this.flatItem.shadow = shadow;
@@ -1131,9 +1131,20 @@ class FlatMarker extends L.Marker implements L.TB.FlatMarker {
       if (shadow) {
         setTransformPosition(shadow, pos);
       }
+      this.setOrder(pos.y);
     }
-    (this as any)._zIndex = pos.y + this.options.zIndexOffset;
-    (this as any)._resetZIndex();
+  }
+
+  _updateZIndex(offset: number) {
+    const zIndex = String(this._zIndex + offset);
+    if (this._icon && this._icon.style.zIndex !== zIndex) {
+      this._icon.style.zIndex = zIndex;
+    }
+  }
+
+  private setOrder(y: number) {
+    this._zIndex = y + this.options.zIndexOffset;
+    this._resetZIndex();
   }
 }
 
