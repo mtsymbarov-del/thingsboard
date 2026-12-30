@@ -33,7 +33,7 @@ interface ZoomRun {
   view: L.Bounds;
   items: Set<FlatItem>;
   startTime: number;
-  clock: Animation;
+  mapTransitions: Animation[];
   progress: number;
 }
 
@@ -73,7 +73,7 @@ export class ZoomMotion {
               private runOutsideAngular: (fn: () => void) => void) {
     map.on('zoomanim', this.start, this);
     map.on('zoomend', this.finish, this);
-    map.on('viewprereset unload', this.cancel, this);
+    map.on('viewprereset unload', this.stop, this);
   }
 
   public add(item: FlatItem) {
@@ -111,8 +111,8 @@ export class ZoomMotion {
       newOrigin: this.map._getNewPixelOrigin(e.center, e.zoom),
       view: L.bounds(viewMin.subtract(margin), viewMin.add(this.map.getSize()).add(margin)),
       items: new Set<FlatItem>(),
-      startTime: performance.now(),
-      clock: null,
+      startTime: null,
+      mapTransitions: [],
       progress: 0
     };
     this.items.forEach(item => {
@@ -122,7 +122,10 @@ export class ZoomMotion {
       this.track(run, item);
     });
     this.run = run;
-    this.runOutsideAngular(() => requestAnimationFrame(() => this.step(run)));
+    this.runOutsideAngular(() => {
+      queueMicrotask(() => this.holdMap(run));
+      requestAnimationFrame(now => this.step(run, now));
+    });
   }
 
   private aim(item: FlatItem, zoom: number, origin: L.Point) {
@@ -158,19 +161,30 @@ export class ZoomMotion {
     item.inView = inView;
   }
 
-  private step(run: ZoomRun) {
+  private step(run: ZoomRun, now: number) {
     if (this.run !== run) {
       return;
     }
-    const elapsed = performance.now() - run.startTime;
-    run.clock ??= this.map._proxy?.getAnimations()[0];
-    run.progress = zoomEasing(Math.min(1, Number(run.clock?.currentTime ?? elapsed) / ZOOM_DURATION_MS));
+    run.startTime ??= now;
+    const elapsed = now - run.startTime;
+    run.mapTransitions.forEach(transition => transition.currentTime = elapsed);
+    run.progress = zoomEasing(Math.min(1, elapsed / ZOOM_DURATION_MS));
     run.items.forEach(item => this.advance(run, item));
-    requestAnimationFrame(() => this.step(run));
+    requestAnimationFrame(now => this.step(run, now));
+  }
+
+  private holdMap(run: ZoomRun) {
+    if (this.run !== run) {
+      return;
+    }
+    run.mapTransitions = this.map.getPane('mapPane').getAnimations({subtree: true})
+      .filter(animation => (animation as CSSTransition).transitionProperty === 'transform'
+        && animation.effect.getTiming().duration === ZOOM_DURATION_MS);
+    run.mapTransitions.forEach(transition => transition.pause());
   }
 
   private finish() {
-    this.run = null;
+    this.stop();
     this.items.forEach(item => {
       this.aim(item, this.map.getZoom(), this.map.getPixelOrigin());
       if (item.x !== item.toX || item.y !== item.toY) {
@@ -180,7 +194,8 @@ export class ZoomMotion {
     });
   }
 
-  private cancel() {
+  private stop() {
+    this.run?.mapTransitions.forEach(transition => transition.finish());
     this.run = null;
   }
 }
