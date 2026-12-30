@@ -213,14 +213,40 @@ div.tb-widget .tb-widget-content.tb-no-interaction {
       pointer-events: none;
       background: rgba(0, 0, 0, 0.004);
     }
-    .leaflet-marker-pane, .tb-markers-pane {
+    .leaflet-marker-pane, .tb-markers-pane, .tb-flat-labels-pane {
       will-change: transform;
     }
     .tb-markers-pane img.leaflet-marker-icon {
       overflow: visible;
     }
-    .leaflet-map-pane.leaflet-zoom-anim .leaflet-tooltip-pane {
-      visibility: hidden;
+    .tb-flat-labels-pane {
+      z-index: 649;
+      opacity: 0.9;
+    }
+    .tb-flat-label {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      width: 0;
+      height: 0;
+      padding: 0;
+      > * {
+        flex: none;
+        width: min-content;
+        padding: 6px;
+      }
+      &.leaflet-tooltip-top {
+        align-items: flex-end;
+      }
+      &.leaflet-tooltip-bottom {
+        align-items: flex-start;
+      }
+      &.leaflet-tooltip-right {
+        justify-content: flex-start;
+      }
+      &.leaflet-tooltip-left {
+        justify-content: flex-end;
+      }
     }
     .leaflet-map-pane:not(.leaflet-zoom-anim) {
       .leaflet-marker-icon {

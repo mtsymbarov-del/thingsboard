@@ -625,7 +625,13 @@ class TbMarkerDataLayerItem extends TbLatestDataLayerItem<MarkersDataLayerSettin
   }
 
   protected bindLabel(content: L.Content): void {
-    this.marker.bindTooltip(L.TB.labelTooltip(content, { className: 'tb-marker-label', permanent: true, direction: 'top', offset: this.labelOffset }));
+    this.marker.bindTooltip(L.TB.labelTooltip(content, {
+      className: 'tb-marker-label',
+      permanent: true,
+      direction: 'top',
+      offset: this.labelOffset,
+      tbNativeZoom: this.settings.markerClustering?.enable
+    }));
   }
 
   protected updateLabel(data: FormattedData<TbMapDatasource>, dsData: FormattedData<TbMapDatasource>[]) {
