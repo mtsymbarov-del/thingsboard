@@ -22,7 +22,11 @@ declare module 'leaflet' {
     tbNativeZoom?: boolean;
   }
   interface Marker {
+    _icon: HTMLElement;
+    _zIndex: number;
     _animateZoom(e: ZoomAnimEvent): void;
+    _resetZIndex(): void;
+    _updateZIndex(offset: number): void;
   }
   interface Tooltip {
     _container: HTMLElement;

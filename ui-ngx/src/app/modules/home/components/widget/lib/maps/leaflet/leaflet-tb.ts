@@ -1049,7 +1049,7 @@ class LabelTooltip extends L.Tooltip implements L.TB.LabelTooltip {
       this.flatItem = new FlatItem(() => this.getLatLng());
       this.motion.add(this.flatItem);
     }
-    labelsPaneBackdrop(map, this.getPane());
+    paneBackdrop(map, this.getPane());
     this.contentBatcher = labelContentBatcher(this.getPane());
     this.contentBatcher.add(this);
     return super.onAdd(map);
@@ -1146,8 +1146,9 @@ class FlatMarker extends L.Marker implements L.TB.FlatMarker {
   onAdd(map: L.Map): this {
     this.motion = this.options.tbNativeZoom ? null : map._tbZoomMotion;
     if (this.motion) {
-      this.flatItem = new FlatItem(() => this.getLatLng());
+      this.flatItem = new FlatItem(() => this.getLatLng(), y => this.setOrder(y));
       this.motion.add(this.flatItem);
+      paneBackdrop(map, this.getPane());
     }
     return super.onAdd(map);
   }
@@ -1164,8 +1165,8 @@ class FlatMarker extends L.Marker implements L.TB.FlatMarker {
   }
 
   _setPos(pos: L.Point) {
-    const icon: HTMLElement = (this as any)._icon;
-    const shadow: HTMLElement = (this as any)._shadow;
+    const icon = this._icon;
+    const shadow = this._shadow;
     if (this.motion) {
       this.flatItem.element = icon;
       this.flatItem.shadow = shadow;
@@ -1177,9 +1178,20 @@ class FlatMarker extends L.Marker implements L.TB.FlatMarker {
       if (shadow) {
         setTransformPosition(shadow, pos);
       }
+      this.setOrder(pos.y);
     }
-    (this as any)._zIndex = pos.y + this.options.zIndexOffset;
-    (this as any)._resetZIndex();
+  }
+
+  _updateZIndex(offset: number) {
+    const zIndex = String(this._zIndex + offset);
+    if (this._icon && this._icon.style.zIndex !== zIndex) {
+      this._icon.style.zIndex = zIndex;
+    }
+  }
+
+  private setOrder(y: number) {
+    this._zIndex = y + this.options.zIndexOffset;
+    this._resetZIndex();
   }
 }
 
@@ -1232,13 +1244,13 @@ const labelContentBatcher = (pane: HTMLElement): LabelContentBatcher => {
   return target._tbLabelContentBatcher;
 }
 
-class LabelsPaneBackdrop {
+class PaneBackdrop {
 
   private readonly element: HTMLElement;
   private covered: L.Point = null;
 
   constructor(private map: L.Map, pane: HTMLElement) {
-    this.element = L.DomUtil.create('div', 'tb-labels-pane-backdrop');
+    this.element = L.DomUtil.create('div', 'tb-pane-backdrop');
     pane.insertBefore(this.element, pane.firstChild);
     map.on('load moveend zoomend viewreset resize', this.update, this);
     map.on('move', this.onMove, this);
@@ -1278,9 +1290,9 @@ class LabelsPaneBackdrop {
   }
 }
 
-const labelsPaneBackdrop = (map: L.Map, pane: HTMLElement): void => {
-  if (pane && !(pane as any)._tbLabelsPaneBackdrop) {
-    (pane as any)._tbLabelsPaneBackdrop = new LabelsPaneBackdrop(map, pane);
+const paneBackdrop = (map: L.Map, pane: HTMLElement): void => {
+  if (pane && !(pane as any)._tbPaneBackdrop) {
+    (pane as any)._tbPaneBackdrop = new PaneBackdrop(map, pane);
   }
 }
 

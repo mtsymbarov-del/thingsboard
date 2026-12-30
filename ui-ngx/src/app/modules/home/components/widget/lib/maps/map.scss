@@ -208,13 +208,19 @@ div.tb-widget .tb-widget-content.tb-no-interaction {
         }
       }
     }
-    .tb-labels-pane-backdrop {
+    .tb-pane-backdrop {
       position: absolute;
       pointer-events: none;
       background: rgba(0, 0, 0, 0.004);
     }
     .leaflet-marker-pane, .tb-markers-pane, .tb-flat-labels-pane {
       will-change: transform;
+    }
+    .leaflet-marker-pane, .tb-markers-pane {
+      > .tb-pane-backdrop {
+        z-index: -2147483648;
+        background: rgba(0, 0, 0, 0.001);
+      }
     }
     .tb-markers-pane img.leaflet-marker-icon {
       overflow: visible;
