@@ -176,7 +176,7 @@ export abstract class TbLatestDataLayerItem<S extends MapDataLayerSettings = Map
     if (this.dataLayer.isSelectable()) {
       this.layer.on('click', () => {
         if (!this.isEditing()) {
-          this.dataLayer.getMap().selectItem(this);
+          this.dataLayer.getCtx().ngZone.run(() => this.dataLayer.getMap().selectItem(this));
         }
       });
     }

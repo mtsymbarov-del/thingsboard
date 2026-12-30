@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright The ThingsBoard Authors
 // SPDX-FileCopyrightText: Modifications Copyright ThingsBoard, Inc.
 // SPDX-License-Identifier: Apache-2.0 AND BUSL-1.1
+import { NgZone } from '@angular/core';
 import L from 'leaflet';
 import { FormattedData } from '@shared/models/widget.models';
 import { TbMapDatasource } from '@shared/models/widget/maps/map.models';
@@ -336,7 +337,6 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
   declare _mouseHoverThrottled: boolean;
   declare _postponeUpdatePaths: boolean;
   declare _redrawRequest: number;
-  declare _requestRedraw: (layer: TbCanvasIconMarker) => void;
   declare _fireEvent: (layers: L.Layer[] | false, e: Event, type?: string) => void;
   declare _handleMouseOut: (e: Event) => void;
 
@@ -374,6 +374,11 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
       this.setPointerActive(false);
     }
   };
+
+  constructor(private ngZone: NgZone,
+              options: L.RendererOptions) {
+    super(options);
+  }
 
   public onAdd(map: L.Map): this {
     activeCanvasRenderers++;
@@ -501,6 +506,10 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
       this.dirtyRects.push(rect);
     }
     this.dirtyUnion = this.dirtyUnion ? this.dirtyUnion.extend(rect.min).extend(rect.max) : L.bounds(rect.min, rect.max);
+  }
+
+  _requestRedraw(layer: TbCanvasIconMarker) {
+    this.ngZone.runOutsideAngular(() => (L.Canvas.prototype as any)._requestRedraw.call(this, layer));
   }
 
   _redraw() {

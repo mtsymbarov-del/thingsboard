@@ -1327,10 +1327,10 @@ export abstract class TbMap<S extends BaseMapSettings> {
       $event.stopPropagation();
     }
     const {entityId, entityName, entityLabel, entityType} = data.$datasource;
-    this.ctx.actionsApi.handleWidgetAction($event, action, {
+    this.ctx.ngZone.run(() => this.ctx.actionsApi.handleWidgetAction($event, action, {
       entityType,
       id: entityId
-    }, entityName, data, entityLabel);
+    }, entityName, data, entityLabel));
   }
 
   public selectItem(item: TbLatestDataLayerItem, cancel = false, force = false): boolean {

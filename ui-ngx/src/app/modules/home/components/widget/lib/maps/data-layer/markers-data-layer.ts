@@ -598,7 +598,7 @@ class TbMarkerDataLayerItem extends TbLatestDataLayerItem<MarkersDataLayerSettin
     this.iconClassList = [];
     const location = this.dataLayer.dataProcessor.extractLocation(data, dsData);
     this.dragStart = this._dragStart.bind(this);
-    this.dragEnd = this._dragEnd.bind(this);
+    this.dragEnd = () => this.dataLayer.getCtx().ngZone.run(() => this._dragEnd());
     this.mounted = !this.dataLayer.isCullingSupported();
     this.visualsStale = false;
     const options = {
@@ -827,7 +827,7 @@ export class TbMarkersDataLayer extends TbLatestMapDataLayer<MarkersDataLayerSet
       L.Util.setOptions(this.markersClusterContainer, {clusterPane: this.markersPane});
     } else {
       if (isMarkersCanvasRenderingApplied(this.settings)) {
-        this.canvasRenderer = new TbMarkersCanvasRenderer({pane: this.markersPane});
+        this.canvasRenderer = new TbMarkersCanvasRenderer(this.getCtx().ngZone, {pane: this.markersPane});
       }
       map.getMap().on('moveend zoomend resize', this.scheduleCulling, this);
       map.getMap().on('zoomanim', this.onZoomAnim, this);
@@ -1156,8 +1156,14 @@ export class TbMarkersDataLayer extends TbLatestMapDataLayer<MarkersDataLayerSet
     }
     this.mountItems(pinned);
     if (this.pendingMount.size && this.pendingMountFrame === null) {
-      this.pendingMountFrame = requestAnimationFrame(() => this.flushPendingMount());
+      this.requestMountFrame();
     }
+  }
+
+  private requestMountFrame() {
+    this.getCtx().ngZone.runOutsideAngular(() => {
+      this.pendingMountFrame = requestAnimationFrame(() => this.flushPendingMount());
+    });
   }
 
   private flushPendingMount() {
@@ -1184,7 +1190,7 @@ export class TbMarkersDataLayer extends TbLatestMapDataLayer<MarkersDataLayerSet
       this.mountItems(chunk);
     }
     if (this.pendingMount.size) {
-      this.pendingMountFrame = requestAnimationFrame(() => this.flushPendingMount());
+      this.requestMountFrame();
     }
   }
 
