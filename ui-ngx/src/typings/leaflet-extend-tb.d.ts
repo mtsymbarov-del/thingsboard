@@ -33,6 +33,15 @@ declare module 'leaflet' {
     _setPosition(pos: Point): void;
     _getAnchor(): Point;
   }
+  interface Canvas {
+    _initContainer(): void;
+    _initPath(layer: Path): void;
+    _removePath(layer: Path): void;
+    _update(): void;
+    _onZoomEnd(): void;
+    _reset(): void;
+    _requestRedraw(layer: Path): void;
+  }
   interface Map {
     _patterns: {[id: number]: L.TB.Pattern};
     _defRoot: SVGDefsElement;

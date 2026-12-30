@@ -14,7 +14,7 @@ import { catchError, take } from 'rxjs/operators';
 import { of } from 'rxjs';
 import { WEBGL_ERROR_EVENT } from '@shared/models/widget/maps/map.models';
 import { flatLabelsPane } from '@home/components/widget/lib/maps/leaflet/flat-placement';
-import { FlatItem, ZoomMotion } from '@home/components/widget/lib/maps/leaflet/zoom-motion';
+import { FlatPlacement } from '@home/components/widget/lib/maps/leaflet/zoom-motion';
 
 L.MarkerCluster = L.MarkerCluster.mergeOptions({ pmIgnore: true });
 
@@ -1035,33 +1035,51 @@ class LabelTooltip extends L.Tooltip implements L.TB.LabelTooltip {
 
   private labelDirection: string;
   private contentBatcher: LabelContentBatcher;
-  private motion: ZoomMotion;
-  private flatItem: FlatItem;
+  private flat: FlatPlacement = null;
+  private anchor: HTMLElement;
 
   onAdd(map: L.Map): this {
-    const motion = this.isFlat() ? map._tbZoomMotion : null;
-    if (!motion !== !this.motion) {
+    const wasFlat = !!this.flat;
+    this.flat = map._tbZoomMotion && this.isFlat() ? new FlatPlacement(map._tbZoomMotion, () => this.getLatLng()) : null;
+    const placementChanged = wasFlat !== !!this.flat;
+    if (placementChanged) {
       this._container = null;
       this.labelDirection = null;
     }
-    this.motion = motion;
-    if (this.motion) {
-      this.flatItem = new FlatItem(() => this.getLatLng());
-      this.motion.add(this.flatItem);
+    const pane = this.flat ? flatLabelsPane(map) : super.getPane();
+    if (this.flat) {
+      this.anchor ??= L.DomUtil.create('div');
+      pane.appendChild(this.anchor);
     }
-    paneBackdrop(map, this.getPane());
-    this.contentBatcher = labelContentBatcher(this.getPane());
+    paneBackdrop(map, pane);
+    this.contentBatcher = labelContentBatcher(pane);
     this.contentBatcher.add(this);
     return super.onAdd(map);
   }
 
+  bringToFront(): this {
+    if (!this.flat) {
+      return super.bringToFront();
+    }
+    L.DomUtil.toFront(this.anchor);
+    return this;
+  }
+
+  bringToBack(): this {
+    if (!this.flat) {
+      return super.bringToBack();
+    }
+    L.DomUtil.toBack(this.anchor);
+    return this;
+  }
+
   getPane(name?: string): HTMLElement {
-    return this.motion && !name ? flatLabelsPane(this._map) : super.getPane(name);
+    return this.flat && !name ? this.anchor : super.getPane(name);
   }
 
   setOpacity(opacity: number): void {
     super.setOpacity(opacity);
-    if (this.motion && opacity === tooltipDefaults.opacity) {
+    if (this.flat && opacity === tooltipDefaults.opacity) {
       this.getElement().style.opacity = '';
     }
   }
@@ -1078,7 +1096,8 @@ class LabelTooltip extends L.Tooltip implements L.TB.LabelTooltip {
   onRemove(map: L.Map): this {
     this.contentBatcher?.remove(this);
     this.contentBatcher = null;
-    this.motion?.remove(this.flatItem);
+    this.flat?.remove();
+    this.anchor?.remove();
     const fadeAnimated = (map as any)._fadeAnimated;
     (map as any)._fadeAnimated = false;
     try {
@@ -1089,7 +1108,7 @@ class LabelTooltip extends L.Tooltip implements L.TB.LabelTooltip {
   }
 
   _animateZoom(e: L.ZoomAnimEvent) {
-    if (!this.motion) {
+    if (!this.flat) {
       this._setPosition(this._map._latLngToNewLayerPoint(this.getLatLng(), e.zoom, e.center).round());
     }
   }
@@ -1099,7 +1118,7 @@ class LabelTooltip extends L.Tooltip implements L.TB.LabelTooltip {
     const direction = this.options.direction;
     const factors = LABEL_DIRECTIONS[direction];
     if (!factors) {
-      if (this.motion) {
+      if (this.flat) {
         const map = this._map;
         this.remove();
         this.addTo(map);
@@ -1114,8 +1133,8 @@ class LabelTooltip extends L.Tooltip implements L.TB.LabelTooltip {
     }
     if (this.labelDirection !== direction) {
       Object.keys(LABEL_DIRECTIONS).forEach(d => container.classList.toggle(`leaflet-tooltip-${d}`, d === direction));
-      if (this.motion) {
-        container.classList.add('tb-flat-label');
+      if (this.flat) {
+        this.anchor.className = `tb-flat-label tb-flat-label-${direction}`;
       } else {
         const [fx, fy] = factors;
         container.style.translate = `${-fx * 100}% ${-fy * 100}%`;
@@ -1124,9 +1143,8 @@ class LabelTooltip extends L.Tooltip implements L.TB.LabelTooltip {
       this.labelDirection = direction;
     }
     const offset = L.point(this.options.offset as L.PointTuple).add(this._getAnchor());
-    if (this.motion) {
-      this.flatItem.element = container;
-      this.motion.place(this.flatItem, pos.x, pos.y, offset.x, offset.y);
+    if (this.flat) {
+      this.flat.place({element: this.anchor, box: container, shadow: null}, pos, offset);
     } else {
       setTransformPosition(container, pos.add(offset));
     }
@@ -1140,26 +1158,25 @@ class LabelTooltip extends L.Tooltip implements L.TB.LabelTooltip {
 
 class FlatMarker extends L.Marker implements L.TB.FlatMarker {
 
-  private motion: ZoomMotion;
-  private flatItem: FlatItem;
+  private flat: FlatPlacement = null;
 
   onAdd(map: L.Map): this {
-    this.motion = this.options.tbNativeZoom ? null : map._tbZoomMotion;
-    if (this.motion) {
-      this.flatItem = new FlatItem(() => this.getLatLng(), y => this.setOrder(y));
-      this.motion.add(this.flatItem);
+    this.flat = map._tbZoomMotion && !this.options.tbNativeZoom
+      ? new FlatPlacement(map._tbZoomMotion, () => this.getLatLng(), y => this.setOrder(y))
+      : null;
+    if (this.flat) {
       paneBackdrop(map, this.getPane());
     }
     return super.onAdd(map);
   }
 
   onRemove(map: L.Map): this {
-    this.motion?.remove(this.flatItem);
+    this.flat?.remove();
     return super.onRemove(map);
   }
 
   _animateZoom(e: L.ZoomAnimEvent) {
-    if (!this.motion) {
+    if (!this.flat) {
       super._animateZoom(e);
     }
   }
@@ -1167,10 +1184,8 @@ class FlatMarker extends L.Marker implements L.TB.FlatMarker {
   _setPos(pos: L.Point) {
     const icon = this._icon;
     const shadow = this._shadow;
-    if (this.motion) {
-      this.flatItem.element = icon;
-      this.flatItem.shadow = shadow;
-      this.motion.place(this.flatItem, pos.x, pos.y);
+    if (this.flat) {
+      this.flat.place({element: icon, box: icon, shadow}, pos);
     } else {
       if (icon) {
         setTransformPosition(icon, pos);
@@ -1291,8 +1306,9 @@ class PaneBackdrop {
 }
 
 const paneBackdrop = (map: L.Map, pane: HTMLElement): void => {
-  if (pane && !(pane as any)._tbPaneBackdrop) {
-    (pane as any)._tbPaneBackdrop = new PaneBackdrop(map, pane);
+  const target = pane as HTMLElement & {_tbPaneBackdrop?: PaneBackdrop};
+  if (target) {
+    target._tbPaneBackdrop ??= new PaneBackdrop(map, target);
   }
 }
 

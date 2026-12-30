@@ -230,28 +230,25 @@ div.tb-widget .tb-widget-content.tb-no-interaction {
       opacity: 0.9;
     }
     .tb-flat-label {
+      position: absolute;
       display: flex;
       justify-content: center;
       align-items: center;
       width: 0;
       height: 0;
-      padding: 0;
-      > * {
-        flex: none;
-        width: min-content;
-        padding: 6px;
-      }
-      &.leaflet-tooltip-top {
+      &-top {
         align-items: flex-end;
+        margin-top: -6px;
       }
-      &.leaflet-tooltip-bottom {
+      &-bottom {
         align-items: flex-start;
       }
-      &.leaflet-tooltip-right {
-        justify-content: flex-start;
-      }
-      &.leaflet-tooltip-left {
+      &-left {
         justify-content: flex-end;
+        margin-left: -6px;
+      }
+      &-right {
+        justify-content: flex-start;
       }
     }
     .leaflet-map-pane:not(.leaflet-zoom-anim) {
