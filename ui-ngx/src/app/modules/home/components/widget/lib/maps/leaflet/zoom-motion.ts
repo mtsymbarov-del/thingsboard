@@ -6,12 +6,15 @@ import { writeFlatPosition } from '@home/components/widget/lib/maps/leaflet/flat
 
 const ZOOM_DURATION_MS = 250;
 
+const ZOOM_EASING = 'cubic-bezier(0, 0, 0.25, 1)';
+
 const VIEW_MARGIN_PX = 70;
 
 const FRAME_COST_RESERVE = 0.9;
 
 export class FlatItem {
   element: HTMLElement;
+  box: HTMLElement;
   shadow: HTMLElement;
   x = 0;
   y = 0;
@@ -21,6 +24,8 @@ export class FlatItem {
   toY = 0;
   offsetX = 0;
   offsetY = 0;
+  reachX = Infinity;
+  reachY = Infinity;
   inView = false;
 
   constructor(readonly latLng: () => L.LatLng,
@@ -29,7 +34,6 @@ export class FlatItem {
 
 interface ZoomRun {
   fromZoom: number;
-  scale: number;
   oldOrigin: L.Point;
   newOrigin: L.Point;
   view: L.Bounds;
@@ -38,6 +42,7 @@ interface ZoomRun {
   lastFrameTime: number;
   clock: Animation;
   progress: number;
+  carried: Animation[];
 }
 
 const zoomEasing = (time: number): number => {
@@ -55,8 +60,8 @@ const zoomEasing = (time: number): number => {
   return 3 * (1 - t) * t * t + t * t * t;
 };
 
-const isInView = ({min, max}: L.Bounds, x: number, y: number): boolean =>
-  x > min.x && y > min.y && x < max.x && y < max.y;
+const isInView = ({min, max}: L.Bounds, {reachX, reachY}: FlatItem, x: number, y: number): boolean =>
+  x + reachX > min.x && y + reachY > min.y && x - reachX < max.x && y - reachY < max.y;
 
 const draw = (item: FlatItem, x: number, y: number) => {
   item.x = x;
@@ -74,7 +79,10 @@ export class ZoomMotion {
 
   constructor(private map: L.Map,
               private runOutsideAngular: (fn: () => void) => void) {
+    map.on('zoomstart', this.measure, this);
     map.on('zoomanim', this.start, this);
+    map.on('layeradd', this.carry, this);
+    map.on('resize', this.resize, this);
     map.on('zoomend', this.finish, this);
     map.on('viewprereset unload', this.cancel, this);
   }
@@ -101,23 +109,65 @@ export class ZoomMotion {
     }
   }
 
+  private carry({layer}: L.LayerEvent) {
+    const {run, map} = this;
+    const marker = layer as L.Marker;
+    const element: HTMLElement & {_leaflet_pos?: L.Point} = marker.getElement?.();
+    if (!run || !element?._leaflet_pos) {
+      return;
+    }
+    const start = map.project(marker.getLatLng(), run.fromZoom).round().subtract(run.oldOrigin);
+    const behind = start.subtract(map.project(marker.getLatLng()).round().subtract(run.newOrigin));
+    const animation = element.animate(
+      [{transform: `translate(${behind.x}px, ${behind.y}px)`}, {transform: 'translate(0, 0)'}],
+      {duration: ZOOM_DURATION_MS, easing: ZOOM_EASING, composite: 'add'}
+    );
+    const startTime = this.zoomClock(run)?.startTime;
+    if (startTime) {
+      animation.startTime = startTime;
+    }
+    run.carried.push(animation);
+  }
+
+  private zoomClock(run: ZoomRun): Animation {
+    return run.clock ??= this.map._proxy?.getAnimations()[0];
+  }
+
+  private measure() {
+    this.items.forEach(item => {
+      item.reachX = Math.abs(item.offsetX) + item.box.offsetWidth;
+      item.reachY = Math.abs(item.offsetY) + item.box.offsetHeight;
+    });
+  }
+
+  private resize() {
+    if (this.run) {
+      this.run.view = this.visibleBounds();
+      this.items.forEach(item => this.track(this.run, item));
+    }
+  }
+
+  private visibleBounds(): L.Bounds {
+    const min = this.map._getMapPanePos().multiplyBy(-1);
+    const margin = L.point(VIEW_MARGIN_PX, VIEW_MARGIN_PX);
+    return L.bounds(min.subtract(margin), min.add(this.map.getSize()).add(margin));
+  }
+
   private start(e: L.ZoomAnimEvent) {
     if (!this.map._animatingZoom) {
       return;
     }
-    const viewMin = this.map._getMapPanePos().multiplyBy(-1);
-    const margin = L.point(VIEW_MARGIN_PX, VIEW_MARGIN_PX);
     const run: ZoomRun = {
       fromZoom: this.map.getZoom(),
-      scale: this.map.getZoomScale(e.zoom, this.map.getZoom()),
       oldOrigin: this.map.getPixelOrigin(),
       newOrigin: this.map._getNewPixelOrigin(e.center, e.zoom),
-      view: L.bounds(viewMin.subtract(margin), viewMin.add(this.map.getSize()).add(margin)),
+      view: this.visibleBounds(),
       items: new Set<FlatItem>(),
       startTime: performance.now(),
       lastFrameTime: null,
       clock: null,
-      progress: 0
+      progress: 0,
+      carried: []
     };
     this.items.forEach(item => {
       item.fromX = item.x;
@@ -136,8 +186,8 @@ export class ZoomMotion {
   }
 
   private track(run: ZoomRun, item: FlatItem) {
-    item.inView = isInView(run.view, item.fromX, item.fromY);
-    if (item.inView || isInView(run.view, item.toX, item.toY)) {
+    item.inView = isInView(run.view, item, item.fromX, item.fromY);
+    if (item.inView || isInView(run.view, item, item.toX, item.toY)) {
       run.items.add(item);
     } else {
       run.items.delete(item);
@@ -145,17 +195,18 @@ export class ZoomMotion {
   }
 
   private join(run: ZoomRun, item: FlatItem) {
-    item.fromX = (item.toX + run.newOrigin.x) / run.scale - run.oldOrigin.x;
-    item.fromY = (item.toY + run.newOrigin.y) / run.scale - run.oldOrigin.y;
+    const from = this.map.project(item.latLng(), run.fromZoom);
+    item.fromX = Math.round(from.x) - run.oldOrigin.x;
+    item.fromY = Math.round(from.y) - run.oldOrigin.y;
     this.track(run, item);
     this.advance(run, item, true);
-    item.setOrder?.(Math.round(this.map.project(item.latLng(), run.fromZoom).y) - run.oldOrigin.y);
+    item.setOrder?.(item.fromY);
   }
 
   private advance(run: ZoomRun, item: FlatItem, force = false) {
     const x = item.fromX + (item.toX - item.fromX) * run.progress;
     const y = item.fromY + (item.toY - item.fromY) * run.progress;
-    const inView = isInView(run.view, x, y);
+    const inView = isInView(run.view, item, x, y);
     if (force || inView || item.inView) {
       draw(item, x, y);
     }
@@ -173,14 +224,13 @@ export class ZoomMotion {
       return;
     }
     run.lastFrameTime = now;
-    run.clock ??= this.map._proxy?.getAnimations()[0];
-    run.progress = zoomEasing(Math.min(1, Number(run.clock?.currentTime ?? elapsed) / ZOOM_DURATION_MS));
+    run.progress = zoomEasing(Math.min(1, Number(this.zoomClock(run)?.currentTime ?? elapsed) / ZOOM_DURATION_MS));
     run.items.forEach(item => this.advance(run, item));
     requestAnimationFrame(() => this.step(run));
   }
 
   private finish() {
-    this.run = null;
+    this.cancel();
     this.items.forEach(item => {
       this.aim(item, this.map.getZoom(), this.map.getPixelOrigin());
       if (item.x !== item.toX || item.y !== item.toY) {
@@ -191,6 +241,7 @@ export class ZoomMotion {
   }
 
   private cancel() {
+    this.run?.carried.forEach(animation => animation.cancel());
     this.run = null;
   }
 }

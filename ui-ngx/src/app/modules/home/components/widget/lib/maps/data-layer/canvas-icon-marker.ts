@@ -341,7 +341,7 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
   declare _handleMouseOut: (e: Event) => void;
 
   private drawnOrigin: L.Point;
-  private zoomInFlight = false;
+  private drawnZoom: number;
   private dirtyRects: L.Bounds[] = [];
   private dirtyUnion: L.Bounds = null;
   private fullRedraw = false;
@@ -400,7 +400,6 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
     container.removeEventListener('pointerleave', this.onPointerLeave);
     container.removeEventListener('click', this.onClickCapture, {capture: true});
     this.lastPointerContainerPoint = null;
-    this.zoomInFlight = false;
     this.resetDirty();
     this.invalidateGrid();
     activeCanvasRenderers--;
@@ -417,9 +416,7 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
   }
 
   public latLngToCanvasPoint(latLng: L.LatLng): L.Point {
-    return this.zoomInFlight
-      ? this._map.project(latLng, this._zoom).round().subtract(this.drawnOrigin)
-      : this._map.latLngToLayerPoint(latLng);
+    return this._map.project(latLng, this.drawnZoom).round().subtract(this.drawnOrigin);
   }
 
   public layerBoundsChanged(layer: TbCanvasIconMarker) {
@@ -465,25 +462,19 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
   }
 
   _update() {
-    (L.Canvas.prototype as any)._update.call(this);
-    if (!this._map._animatingZoom) {
-      this.drawnOrigin = this._map.getPixelOrigin();
+    if (!this._map._animatingZoom || !this._bounds) {
+      this.drawInCurrentView();
     }
-  }
-
-  _onAnimZoom(e: L.ZoomAnimEvent) {
-    this.zoomInFlight = this._map._animatingZoom;
-    (L.Canvas.prototype as any)._onAnimZoom.call(this, e);
+    (L.Canvas.prototype as any)._update.call(this);
   }
 
   _onZoomEnd() {
-    this.zoomInFlight = false;
+    this.drawInCurrentView();
     this.invalidateGrid();
     (L.Canvas.prototype as any)._onZoomEnd.call(this);
   }
 
   _reset() {
-    this.zoomInFlight = false;
     this.invalidateGrid();
     (L.Canvas.prototype as any)._reset.call(this);
   }
@@ -570,6 +561,11 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
     setTimeout(() => {
       this._mouseHoverThrottled = false;
     }, 32);
+  }
+
+  private drawInCurrentView() {
+    this.drawnZoom = this._map.getZoom();
+    this.drawnOrigin = this._map.getPixelOrigin();
   }
 
   private onMapMove() {

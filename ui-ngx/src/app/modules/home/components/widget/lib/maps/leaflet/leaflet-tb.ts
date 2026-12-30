@@ -1037,6 +1037,7 @@ class LabelTooltip extends L.Tooltip implements L.TB.LabelTooltip {
   private contentBatcher: LabelContentBatcher;
   private motion: ZoomMotion;
   private flatItem: FlatItem;
+  private anchor: HTMLElement;
 
   onAdd(map: L.Map): this {
     const motion = this.isFlat() ? map._tbZoomMotion : null;
@@ -1045,18 +1046,37 @@ class LabelTooltip extends L.Tooltip implements L.TB.LabelTooltip {
       this.labelDirection = null;
     }
     this.motion = motion;
+    const pane = this.motion ? flatLabelsPane(map) : super.getPane();
     if (this.motion) {
       this.flatItem = new FlatItem(() => this.getLatLng());
       this.motion.add(this.flatItem);
+      this.anchor ??= L.DomUtil.create('div');
+      pane.appendChild(this.anchor);
     }
-    paneBackdrop(map, this.getPane());
-    this.contentBatcher = labelContentBatcher(this.getPane());
+    paneBackdrop(map, pane);
+    this.contentBatcher = labelContentBatcher(pane);
     this.contentBatcher.add(this);
     return super.onAdd(map);
   }
 
+  bringToFront(): this {
+    if (!this.motion) {
+      return super.bringToFront();
+    }
+    L.DomUtil.toFront(this.anchor);
+    return this;
+  }
+
+  bringToBack(): this {
+    if (!this.motion) {
+      return super.bringToBack();
+    }
+    L.DomUtil.toBack(this.anchor);
+    return this;
+  }
+
   getPane(name?: string): HTMLElement {
-    return this.motion && !name ? flatLabelsPane(this._map) : super.getPane(name);
+    return this.motion && !name ? this.anchor : super.getPane(name);
   }
 
   setOpacity(opacity: number): void {
@@ -1079,6 +1099,7 @@ class LabelTooltip extends L.Tooltip implements L.TB.LabelTooltip {
     this.contentBatcher?.remove(this);
     this.contentBatcher = null;
     this.motion?.remove(this.flatItem);
+    this.anchor?.remove();
     const fadeAnimated = (map as any)._fadeAnimated;
     (map as any)._fadeAnimated = false;
     try {
@@ -1115,7 +1136,7 @@ class LabelTooltip extends L.Tooltip implements L.TB.LabelTooltip {
     if (this.labelDirection !== direction) {
       Object.keys(LABEL_DIRECTIONS).forEach(d => container.classList.toggle(`leaflet-tooltip-${d}`, d === direction));
       if (this.motion) {
-        container.classList.add('tb-flat-label');
+        this.anchor.className = `tb-flat-label tb-flat-label-${direction}`;
       } else {
         const [fx, fy] = factors;
         container.style.translate = `${-fx * 100}% ${-fy * 100}%`;
@@ -1125,7 +1146,8 @@ class LabelTooltip extends L.Tooltip implements L.TB.LabelTooltip {
     }
     const offset = L.point(this.options.offset as L.PointTuple).add(this._getAnchor());
     if (this.motion) {
-      this.flatItem.element = container;
+      this.flatItem.element = this.anchor;
+      this.flatItem.box = container;
       this.motion.place(this.flatItem, pos.x, pos.y, offset.x, offset.y);
     } else {
       setTransformPosition(container, pos.add(offset));
@@ -1169,6 +1191,7 @@ class FlatMarker extends L.Marker implements L.TB.FlatMarker {
     const shadow = this._shadow;
     if (this.motion) {
       this.flatItem.element = icon;
+      this.flatItem.box = icon;
       this.flatItem.shadow = shadow;
       this.motion.place(this.flatItem, pos.x, pos.y);
     } else {
