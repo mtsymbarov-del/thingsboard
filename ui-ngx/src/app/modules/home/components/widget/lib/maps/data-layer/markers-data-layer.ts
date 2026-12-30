@@ -605,7 +605,8 @@ class TbMarkerDataLayerItem extends TbLatestDataLayerItem<MarkersDataLayerSettin
       tbMarkerData: data,
       snapIgnore: !this.dataLayer.isSnappable(),
       bubblingMouseEvents: !this.dataLayer.isEditMode(),
-      pane: this.dataLayer.getMarkersPane()
+      pane: this.dataLayer.getMarkersPane(),
+      tbNativeZoom: this.settings.markerClustering?.enable
     };
     const renderer = this.dataLayer.getCanvasRenderer();
     this.marker = renderer ? new TbCanvasIconMarker(location, {...options, renderer}) : L.TB.flatMarker(location, options);

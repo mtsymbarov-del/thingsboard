@@ -213,16 +213,14 @@ div.tb-widget .tb-widget-content.tb-no-interaction {
       pointer-events: none;
       background: rgba(0, 0, 0, 0.004);
     }
-    .leaflet-map-pane.leaflet-zoom-anim {
-      .leaflet-tooltip-pane, .leaflet-marker-pane, .tb-markers-pane {
-        visibility: hidden;
-      }
-      .tb-markers-pane > canvas {
-        visibility: visible;
-      }
-      .leaflet-marker-icon {
-        transition: none;
-      }
+    .leaflet-marker-pane, .tb-markers-pane {
+      will-change: transform;
+    }
+    .tb-markers-pane img.leaflet-marker-icon {
+      overflow: visible;
+    }
+    .leaflet-map-pane.leaflet-zoom-anim .leaflet-tooltip-pane {
+      visibility: hidden;
     }
     .leaflet-map-pane:not(.leaflet-zoom-anim) {
       .leaflet-marker-icon {

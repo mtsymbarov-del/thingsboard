@@ -13,6 +13,7 @@ import { isSvgIcon, splitIconName } from '@shared/models/icon.models';
 import { catchError, take } from 'rxjs/operators';
 import { of } from 'rxjs';
 import { WEBGL_ERROR_EVENT } from '@shared/models/widget/maps/map.models';
+import { FlatItem, ZoomMotion } from '@home/components/widget/lib/maps/leaflet/zoom-motion';
 
 L.MarkerCluster = L.MarkerCluster.mergeOptions({ pmIgnore: true });
 
@@ -1014,7 +1015,7 @@ class PatternImage extends PatternElement<L.TB.PatternImageOptions> implements L
 
 const tooltipProto = L.Tooltip.prototype as any;
 
-const setFlatPosition = (el: HTMLElement, point: L.Point) => {
+const setTransformPosition = (el: HTMLElement, point: L.Point) => {
   (el as any)._leaflet_pos = point;
   el.style.transform = `translate(${point.x}px, ${point.y}px)`;
 };
@@ -1087,20 +1088,49 @@ class LabelTooltip extends L.Tooltip implements L.TB.LabelTooltip {
       container.style.translate = `round(${-fx * 100}%, 1px) round(${-fy * 100}%, 1px)`;
       this.labelDirection = direction;
     }
-    setFlatPosition(container, pos.add(L.point(this.options.offset as L.PointTuple)).add(tooltipProto._getAnchor.call(this)));
+    setTransformPosition(container, pos.add(L.point(this.options.offset as L.PointTuple)).add(tooltipProto._getAnchor.call(this)));
   }
 }
 
 class FlatMarker extends L.Marker implements L.TB.FlatMarker {
 
+  private motion: ZoomMotion;
+  private flatItem: FlatItem;
+
+  onAdd(map: L.Map): this {
+    this.motion = this.options.tbNativeZoom ? null : map._tbZoomMotion;
+    if (this.motion) {
+      this.flatItem = new FlatItem(() => this.getLatLng());
+      this.motion.add(this.flatItem);
+    }
+    return super.onAdd(map);
+  }
+
+  onRemove(map: L.Map): this {
+    this.motion?.remove(this.flatItem);
+    return super.onRemove(map);
+  }
+
+  _animateZoom(e: L.ZoomAnimEvent) {
+    if (!this.motion) {
+      super._animateZoom(e);
+    }
+  }
+
   _setPos(pos: L.Point) {
     const icon: HTMLElement = (this as any)._icon;
     const shadow: HTMLElement = (this as any)._shadow;
-    if (icon) {
-      setFlatPosition(icon, pos);
-    }
-    if (shadow) {
-      setFlatPosition(shadow, pos);
+    if (this.motion) {
+      this.flatItem.element = icon;
+      this.flatItem.shadow = shadow;
+      this.motion.place(this.flatItem, pos.x, pos.y);
+    } else {
+      if (icon) {
+        setTransformPosition(icon, pos);
+      }
+      if (shadow) {
+        setTransformPosition(shadow, pos);
+      }
     }
     (this as any)._zIndex = pos.y + this.options.zIndexOffset;
     (this as any)._resetZIndex();

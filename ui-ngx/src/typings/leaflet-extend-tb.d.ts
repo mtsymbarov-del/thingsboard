@@ -6,6 +6,7 @@ import L from 'leaflet';
 import { Map as MapLibreGLMap, MapOptions as MapLibreGLMapOptions } from 'maplibre-gl';
 import { TbMapDatasource } from '@shared/models/widget/maps/map.models';
 import { MatIconRegistry } from '@angular/material/icon';
+import { ZoomMotion } from '@home/components/widget/lib/maps/leaflet/zoom-motion';
 
 // redeclare module, maintains compatibility with @types/leaflet
 declare module 'leaflet' {
@@ -15,6 +16,10 @@ declare module 'leaflet' {
   }
   interface MarkerOptions {
     tbMarkerData?: FormattedData<TbMapDatasource>;
+    tbNativeZoom?: boolean;
+  }
+  interface Marker {
+    _animateZoom(e: ZoomAnimEvent): void;
   }
   interface Map {
     _patterns: {[id: number]: L.TB.Pattern};
@@ -25,6 +30,11 @@ declare module 'leaflet' {
     _initDefRoot(): void;
     _addZoomLimit(layer: Layer): void;
     _removeZoomLimit(layer: Layer): void;
+    _tbZoomMotion: ZoomMotion;
+    _animatingZoom: boolean;
+    _proxy?: HTMLElement;
+    _getMapPanePos(): Point;
+    _getNewPixelOrigin(center: LatLng, zoom?: number): Point;
   }
 
   interface PathOptions {
