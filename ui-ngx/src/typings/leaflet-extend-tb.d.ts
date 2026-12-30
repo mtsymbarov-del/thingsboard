@@ -32,6 +32,8 @@ declare module 'leaflet' {
     _removeZoomLimit(layer: Layer): void;
     _tbZoomMotion: ZoomMotion;
     _animatingZoom: boolean;
+    _loaded?: boolean;
+    _mapPane?: HTMLElement;
     _proxy?: HTMLElement;
     _getMapPanePos(): Point;
     _getNewPixelOrigin(center: LatLng, zoom?: number): Point;

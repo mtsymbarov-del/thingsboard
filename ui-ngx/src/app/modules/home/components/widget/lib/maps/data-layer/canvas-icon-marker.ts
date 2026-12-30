@@ -250,6 +250,11 @@ export class TbCanvasIconMarker extends L.CircleMarker {
     ctx.drawImage(source, min.x, min.y, this.iconSize.x, this.iconSize.y);
   }
 
+  _project() {
+    this._point = this._renderer.latLngToCanvasPoint(this._latlng);
+    this._updateBounds();
+  }
+
   _updateBounds() {
     const min = this._point.subtract(this.iconAnchor).round();
     this._pxBounds = L.bounds(min, min.add(this.iconSize));
@@ -322,7 +327,6 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
   declare _ctx: CanvasRenderingContext2D;
   declare _bounds: L.Bounds;
   declare _zoom: number;
-  declare _update: () => void;
   declare _clear: () => void;
   declare _onMouseMove: (e: MouseEvent) => void;
   declare _drawFirst: CanvasDrawOrder;
@@ -336,6 +340,8 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
   declare _fireEvent: (layers: L.Layer[] | false, e: Event, type?: string) => void;
   declare _handleMouseOut: (e: Event) => void;
 
+  private drawnOrigin: L.Point;
+  private zoomInFlight = false;
   private dirtyRects: L.Bounds[] = [];
   private dirtyUnion: L.Bounds = null;
   private fullRedraw = false;
@@ -389,6 +395,7 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
     container.removeEventListener('pointerleave', this.onPointerLeave);
     container.removeEventListener('click', this.onClickCapture, {capture: true});
     this.lastPointerContainerPoint = null;
+    this.zoomInFlight = false;
     this.resetDirty();
     this.invalidateGrid();
     activeCanvasRenderers--;
@@ -402,6 +409,12 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
     const events = super.getEvents();
     events.move = this.onMapMove;
     return events;
+  }
+
+  public latLngToCanvasPoint(latLng: L.LatLng): L.Point {
+    return this.zoomInFlight
+      ? this._map.project(latLng, this._zoom).round().subtract(this.drawnOrigin)
+      : this._map.latLngToLayerPoint(latLng);
   }
 
   public layerBoundsChanged(layer: TbCanvasIconMarker) {
@@ -446,12 +459,26 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
     (L.Canvas.prototype as any)._removePath.call(this, layer);
   }
 
+  _update() {
+    (L.Canvas.prototype as any)._update.call(this);
+    if (!this._map._animatingZoom) {
+      this.drawnOrigin = this._map.getPixelOrigin();
+    }
+  }
+
+  _onAnimZoom(e: L.ZoomAnimEvent) {
+    this.zoomInFlight = this._map._animatingZoom;
+    (L.Canvas.prototype as any)._onAnimZoom.call(this, e);
+  }
+
   _onZoomEnd() {
+    this.zoomInFlight = false;
     this.invalidateGrid();
     (L.Canvas.prototype as any)._onZoomEnd.call(this);
   }
 
   _reset() {
+    this.zoomInFlight = false;
     this.invalidateGrid();
     (L.Canvas.prototype as any)._reset.call(this);
   }

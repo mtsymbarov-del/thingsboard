@@ -69,6 +69,7 @@ import {
 import {
   isMarkerCullingActive,
   isMarkerCullingMapAlive,
+  isZoomInFlight,
   MARKER_MOUNT_CHUNK_SIZE,
   MARKER_MOUNT_FRAME_BUDGET_MS,
   markerCullingBounds,
@@ -823,6 +824,7 @@ export class TbMarkersDataLayer extends TbLatestMapDataLayer<MarkersDataLayerSet
         this.canvasRenderer = new TbMarkersCanvasRenderer({pane: this.markersPane});
       }
       map.getMap().on('moveend zoomend resize', this.scheduleCulling, this);
+      map.getMap().on('zoomanim', this.onZoomAnim, this);
       map.getMap().once('unload', this.onMapUnload, this);
     }
   }
@@ -1034,7 +1036,14 @@ export class TbMarkersDataLayer extends TbLatestMapDataLayer<MarkersDataLayerSet
 
   private onMapUnload() {
     this.map.getMap().off('moveend zoomend resize', this.scheduleCulling, this);
+    this.map.getMap().off('zoomanim', this.onZoomAnim, this);
     this.cancelPendingMount();
+  }
+
+  private onZoomAnim() {
+    if (isZoomInFlight(this.map.getMap())) {
+      this.scheduleCulling();
+    }
   }
 
   private cancelPendingMount() {
@@ -1102,7 +1111,9 @@ export class TbMarkersDataLayer extends TbLatestMapDataLayer<MarkersDataLayerSet
         (mount ? toMount : toUnmount).push(item);
       }
     }
-    toUnmount.forEach(item => item.unmount());
+    if (!isZoomInFlight(this.map.getMap())) {
+      toUnmount.forEach(item => item.unmount());
+    }
     if (active) {
       this.enqueueMount(toMount, dataDriven);
       if (!items && !this.initialMountDone && this.hasMapSize()) {
