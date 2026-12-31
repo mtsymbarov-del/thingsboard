@@ -69,6 +69,7 @@ import {
 import {
   isMarkerCullingActive,
   isMarkerCullingMapAlive,
+  isZoomInFlight,
   MARKER_MOUNT_CHUNK_SIZE,
   MARKER_MOUNT_FRAME_BUDGET_MS,
   markerCullingBounds,
@@ -597,7 +598,7 @@ class TbMarkerDataLayerItem extends TbLatestDataLayerItem<MarkersDataLayerSettin
     this.iconClassList = [];
     const location = this.dataLayer.dataProcessor.extractLocation(data, dsData);
     this.dragStart = this._dragStart.bind(this);
-    this.dragEnd = this._dragEnd.bind(this);
+    this.dragEnd = () => this.dataLayer.getCtx().ngZone.run(() => this._dragEnd());
     this.mounted = !this.dataLayer.isCullingSupported();
     this.visualsStale = false;
     const options = {
@@ -605,7 +606,8 @@ class TbMarkerDataLayerItem extends TbLatestDataLayerItem<MarkersDataLayerSettin
       tbMarkerData: data,
       snapIgnore: !this.dataLayer.isSnappable(),
       bubblingMouseEvents: !this.dataLayer.isEditMode(),
-      pane: this.dataLayer.getMarkersPane()
+      pane: this.dataLayer.getMarkersPane(),
+      tbNativeZoom: this.settings.markerClustering?.enable
     };
     const renderer = this.dataLayer.getCanvasRenderer();
     this.marker = renderer ? new TbCanvasIconMarker(location, {...options, renderer}) : L.TB.flatMarker(location, options);
@@ -623,7 +625,13 @@ class TbMarkerDataLayerItem extends TbLatestDataLayerItem<MarkersDataLayerSettin
   }
 
   protected bindLabel(content: L.Content): void {
-    this.marker.bindTooltip(L.TB.labelTooltip(content, { className: 'tb-marker-label', permanent: true, direction: 'top', offset: this.labelOffset }));
+    this.marker.bindTooltip(L.TB.labelTooltip(content, {
+      className: 'tb-marker-label',
+      permanent: true,
+      direction: 'top',
+      offset: this.labelOffset,
+      tbNativeZoom: this.settings.markerClustering?.enable
+    }));
   }
 
   protected updateLabel(data: FormattedData<TbMapDatasource>, dsData: FormattedData<TbMapDatasource>[]) {
@@ -819,9 +827,10 @@ export class TbMarkersDataLayer extends TbLatestMapDataLayer<MarkersDataLayerSet
       L.Util.setOptions(this.markersClusterContainer, {clusterPane: this.markersPane});
     } else {
       if (isMarkersCanvasRenderingApplied(this.settings)) {
-        this.canvasRenderer = new TbMarkersCanvasRenderer({pane: this.markersPane});
+        this.canvasRenderer = new TbMarkersCanvasRenderer(this.getCtx().ngZone, {pane: this.markersPane});
       }
       map.getMap().on('moveend zoomend resize', this.scheduleCulling, this);
+      map.getMap().on('zoomanim', this.onZoomAnim, this);
       map.getMap().once('unload', this.onMapUnload, this);
     }
   }
@@ -1033,7 +1042,14 @@ export class TbMarkersDataLayer extends TbLatestMapDataLayer<MarkersDataLayerSet
 
   private onMapUnload() {
     this.map.getMap().off('moveend zoomend resize', this.scheduleCulling, this);
+    this.map.getMap().off('zoomanim', this.onZoomAnim, this);
     this.cancelPendingMount();
+  }
+
+  private onZoomAnim() {
+    if (isZoomInFlight(this.map.getMap())) {
+      this.scheduleCulling();
+    }
   }
 
   private cancelPendingMount() {
@@ -1101,7 +1117,9 @@ export class TbMarkersDataLayer extends TbLatestMapDataLayer<MarkersDataLayerSet
         (mount ? toMount : toUnmount).push(item);
       }
     }
-    toUnmount.forEach(item => item.unmount());
+    if (!isZoomInFlight(this.map.getMap())) {
+      toUnmount.forEach(item => item.unmount());
+    }
     if (active) {
       this.enqueueMount(toMount, dataDriven);
       if (!items && !this.initialMountDone && this.hasMapSize()) {
@@ -1138,8 +1156,14 @@ export class TbMarkersDataLayer extends TbLatestMapDataLayer<MarkersDataLayerSet
     }
     this.mountItems(pinned);
     if (this.pendingMount.size && this.pendingMountFrame === null) {
-      this.pendingMountFrame = requestAnimationFrame(() => this.flushPendingMount());
+      this.requestMountFrame();
     }
+  }
+
+  private requestMountFrame() {
+    this.getCtx().ngZone.runOutsideAngular(() => {
+      this.pendingMountFrame = requestAnimationFrame(() => this.flushPendingMount());
+    });
   }
 
   private flushPendingMount() {
@@ -1166,7 +1190,7 @@ export class TbMarkersDataLayer extends TbLatestMapDataLayer<MarkersDataLayerSet
       this.mountItems(chunk);
     }
     if (this.pendingMount.size) {
-      this.pendingMountFrame = requestAnimationFrame(() => this.flushPendingMount());
+      this.requestMountFrame();
     }
   }
 

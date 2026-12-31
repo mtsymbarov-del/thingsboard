@@ -7,6 +7,8 @@ const MARKER_CULLING_THRESHOLD = 200;
 
 const MARKER_CULLING_MARGIN = 0.5;
 
+const MARKER_CULLING_ZOOM_MARGIN = 0.05;
+
 export const isMarkerCullingActive = (markersCount: number): boolean => markersCount > MARKER_CULLING_THRESHOLD;
 
 export const MARKER_MOUNT_CHUNK_SIZE = 10;
@@ -14,13 +16,15 @@ export const MARKER_MOUNT_CHUNK_SIZE = 10;
 export const MARKER_MOUNT_FRAME_BUDGET_MS = 12;
 
 export const isMarkerCullingMapAlive = (map: L.Map): boolean =>
-  !!map && !!(map as any)._loaded && !!(map as any)._mapPane;
+  !!map && !!map._loaded && !!map._mapPane;
+
+export const isZoomInFlight = (map: L.Map): boolean => !!map._animatingZoom;
 
 export const markerCullingBounds = (map: L.Map): L.LatLngBounds | null => {
   if (!isMarkerCullingMapAlive(map)) {
     return null;
   }
-  return map.getBounds().pad(MARKER_CULLING_MARGIN);
+  return map.getBounds().pad(isZoomInFlight(map) ? MARKER_CULLING_ZOOM_MARGIN : MARKER_CULLING_MARGIN);
 };
 
 export const shouldMountMarker = (cullingActive: boolean,

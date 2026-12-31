@@ -208,20 +208,50 @@ div.tb-widget .tb-widget-content.tb-no-interaction {
         }
       }
     }
-    .tb-labels-pane-backdrop {
+    .tb-pane-backdrop {
       position: absolute;
       pointer-events: none;
       background: rgba(0, 0, 0, 0.004);
     }
-    .leaflet-map-pane.leaflet-zoom-anim {
-      .leaflet-tooltip-pane, .leaflet-marker-pane, .tb-markers-pane {
-        visibility: hidden;
+    .leaflet-marker-pane, .tb-markers-pane, .tb-flat-labels-pane {
+      will-change: transform;
+    }
+    .leaflet-marker-pane, .tb-markers-pane {
+      > .tb-pane-backdrop {
+        z-index: -2147483648;
+        background: rgba(0, 0, 0, 0.001);
       }
-      .tb-markers-pane > canvas {
-        visibility: visible;
+    }
+    .tb-markers-pane img.leaflet-marker-icon {
+      overflow: visible;
+    }
+    .tb-flat-markers-pane {
+      z-index: 600;
+    }
+    .tb-flat-labels-pane {
+      z-index: 649;
+      opacity: 0.9;
+    }
+    .tb-flat-label {
+      position: absolute;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      width: 0;
+      height: 0;
+      &-top {
+        align-items: flex-end;
+        margin-top: -6px;
       }
-      .leaflet-marker-icon {
-        transition: none;
+      &-bottom {
+        align-items: flex-start;
+      }
+      &-left {
+        justify-content: flex-end;
+        margin-left: -6px;
+      }
+      &-right {
+        justify-content: flex-start;
       }
     }
     .leaflet-map-pane:not(.leaflet-zoom-anim) {

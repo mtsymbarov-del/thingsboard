@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright The ThingsBoard Authors
 // SPDX-FileCopyrightText: Modifications Copyright ThingsBoard, Inc.
 // SPDX-License-Identifier: Apache-2.0 AND BUSL-1.1
+import { NgZone } from '@angular/core';
 import L from 'leaflet';
 import { FormattedData } from '@shared/models/widget.models';
 import { TbMapDatasource } from '@shared/models/widget/maps/map.models';
@@ -250,6 +251,11 @@ export class TbCanvasIconMarker extends L.CircleMarker {
     ctx.drawImage(source, min.x, min.y, this.iconSize.x, this.iconSize.y);
   }
 
+  _project() {
+    this._point = this._renderer.latLngToCanvasPoint(this._latlng);
+    this._updateBounds();
+  }
+
   _updateBounds() {
     const min = this._point.subtract(this.iconAnchor).round();
     this._pxBounds = L.bounds(min, min.add(this.iconSize));
@@ -322,7 +328,6 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
   declare _ctx: CanvasRenderingContext2D;
   declare _bounds: L.Bounds;
   declare _zoom: number;
-  declare _update: () => void;
   declare _clear: () => void;
   declare _onMouseMove: (e: MouseEvent) => void;
   declare _drawFirst: CanvasDrawOrder;
@@ -332,10 +337,11 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
   declare _mouseHoverThrottled: boolean;
   declare _postponeUpdatePaths: boolean;
   declare _redrawRequest: number;
-  declare _requestRedraw: (layer: TbCanvasIconMarker) => void;
   declare _fireEvent: (layers: L.Layer[] | false, e: Event, type?: string) => void;
   declare _handleMouseOut: (e: Event) => void;
 
+  private drawnOrigin: L.Point;
+  private drawnZoom: number;
   private dirtyRects: L.Bounds[] = [];
   private dirtyUnion: L.Bounds = null;
   private fullRedraw = false;
@@ -368,6 +374,11 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
       this.setPointerActive(false);
     }
   };
+
+  constructor(private ngZone: NgZone,
+              options: L.RendererOptions) {
+    super(options);
+  }
 
   public onAdd(map: L.Map): this {
     activeCanvasRenderers++;
@@ -404,6 +415,10 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
     return events;
   }
 
+  public latLngToCanvasPoint(latLng: L.LatLng): L.Point {
+    return this._map.project(latLng, this.drawnZoom).round().subtract(this.drawnOrigin);
+  }
+
   public layerBoundsChanged(layer: TbCanvasIconMarker) {
     if (!this.orderDirty && layer._order) {
       const order = layer._order;
@@ -431,29 +446,37 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
   }
 
   _initContainer() {
-    (L.Canvas.prototype as any)._initContainer.call(this);
+    super._initContainer();
     L.DomEvent.on(this._container, 'mouseover', this._onMouseMove, this);
   }
 
   _initPath(layer: TbCanvasIconMarker) {
-    (L.Canvas.prototype as any)._initPath.call(this, layer);
+    super._initPath(layer);
     const prev = layer._order.prev;
     layer.drawIndex = prev ? prev.layer.drawIndex + 1 : 0;
   }
 
   _removePath(layer: TbCanvasIconMarker) {
     this.removeFromGrid(layer);
-    (L.Canvas.prototype as any)._removePath.call(this, layer);
+    super._removePath(layer);
+  }
+
+  _update() {
+    if (!this._map._animatingZoom || !this._bounds) {
+      this.drawInCurrentView();
+    }
+    super._update();
   }
 
   _onZoomEnd() {
+    this.drawInCurrentView();
     this.invalidateGrid();
-    (L.Canvas.prototype as any)._onZoomEnd.call(this);
+    super._onZoomEnd();
   }
 
   _reset() {
     this.invalidateGrid();
-    (L.Canvas.prototype as any)._reset.call(this);
+    super._reset();
   }
 
   _updatePaths() {
@@ -474,6 +497,10 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
       this.dirtyRects.push(rect);
     }
     this.dirtyUnion = this.dirtyUnion ? this.dirtyUnion.extend(rect.min).extend(rect.max) : L.bounds(rect.min, rect.max);
+  }
+
+  _requestRedraw(layer: TbCanvasIconMarker) {
+    this.ngZone.runOutsideAngular(() => super._requestRedraw(layer));
   }
 
   _redraw() {
@@ -536,9 +563,14 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
     }, 32);
   }
 
+  private drawInCurrentView() {
+    this.drawnZoom = this._map.getZoom();
+    this.drawnOrigin = this._map.getPixelOrigin();
+  }
+
   private onMapMove() {
     const map = this._map;
-    if (!map || !this._bounds || (map as any)._animatingZoom || map.getZoom() !== this._zoom) {
+    if (!map || !this._bounds || map._animatingZoom || map.getZoom() !== this._zoom) {
       return;
     }
     const min = map.containerPointToLayerPoint([0, 0]);
@@ -675,7 +707,7 @@ export class TbMarkersCanvasRenderer extends L.Canvas {
   private updatePointerTarget() {
     const map = this._map;
     if (!map || !this._container || !this.lastPointerContainerPoint ||
-      (map.dragging as L.Handler & {moving(): boolean})?.moving() || (map as any)._animatingZoom) {
+      (map.dragging as L.Handler & {moving(): boolean})?.moving() || map._animatingZoom) {
       return;
     }
     this.setPointerActive(!!this.hitLayer(map.containerPointToLayerPoint(this.lastPointerContainerPoint)));

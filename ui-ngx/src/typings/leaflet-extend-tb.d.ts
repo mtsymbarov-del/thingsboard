@@ -6,6 +6,7 @@ import L from 'leaflet';
 import { Map as MapLibreGLMap, MapOptions as MapLibreGLMapOptions } from 'maplibre-gl';
 import { TbMapDatasource } from '@shared/models/widget/maps/map.models';
 import { MatIconRegistry } from '@angular/material/icon';
+import { ZoomMotion } from '@home/components/widget/lib/maps/leaflet/zoom-motion';
 
 // redeclare module, maintains compatibility with @types/leaflet
 declare module 'leaflet' {
@@ -15,6 +16,31 @@ declare module 'leaflet' {
   }
   interface MarkerOptions {
     tbMarkerData?: FormattedData<TbMapDatasource>;
+    tbNativeZoom?: boolean;
+  }
+  interface TooltipOptions {
+    tbNativeZoom?: boolean;
+  }
+  interface Marker {
+    _icon: HTMLElement;
+    _zIndex: number;
+    _animateZoom(e: ZoomAnimEvent): void;
+    _resetZIndex(): void;
+    _updateZIndex(offset: number): void;
+  }
+  interface Tooltip {
+    _container: HTMLElement;
+    _setPosition(pos: Point): void;
+    _getAnchor(): Point;
+  }
+  interface Canvas {
+    _initContainer(): void;
+    _initPath(layer: Path): void;
+    _removePath(layer: Path): void;
+    _update(): void;
+    _onZoomEnd(): void;
+    _reset(): void;
+    _requestRedraw(layer: Path): void;
   }
   interface Map {
     _patterns: {[id: number]: L.TB.Pattern};
@@ -25,6 +51,14 @@ declare module 'leaflet' {
     _initDefRoot(): void;
     _addZoomLimit(layer: Layer): void;
     _removeZoomLimit(layer: Layer): void;
+    _tbZoomMotion: ZoomMotion;
+    _animatingZoom: boolean;
+    _loaded?: boolean;
+    _mapPane?: HTMLElement;
+    _proxy?: HTMLElement;
+    _getMapPanePos(): Point;
+    _getNewPixelOrigin(center: LatLng, zoom?: number): Point;
+    _latLngToNewLayerPoint(latlng: LatLng, zoom: number, center: LatLng): Point;
   }
 
   interface PathOptions {
